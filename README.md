@@ -2,8 +2,8 @@
 
 A quadcopter flight simulator in plain JavaScript on the IIT Mandi campus at Kamand. Click anywhere and the drone flies there.
 
-- **Map**: click a spot, pick a place, or start a trip.
-- **Drone**: fly it, choose one of six flight controllers, damage it.
+- **Map**: click a spot, pick a place, or start a trip and record it as a video.
+- **Drone**: fly it, choose P, PD, PID or MPC, break any rotor or sensor.
 - **World**: weather, wind, time of day, graphics.
 - **Results**: MATLAB-style graphs of inputs, outputs, states, forces and rotor thrusts, step and path tests, and the state-space matrices, with a MATLAB script and CSV download.
 

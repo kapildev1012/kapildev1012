@@ -11,7 +11,7 @@ function makeWorld(THREE, canvas, S, tx = {}, fx = null) {
   let th = -0.42, ph = 0.2, dist = 4.6, sceeT = 0, sceeZ = 1, sceeKey = 'south';
   const V = (x, y, z) => new THREE.Vector3(-y, z, -x), D = Math.PI / 180, rnd = i => S.hashSeed(i + 40);
   const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.PCFSoftShadowMap; gl.toneMapping = THREE.ACESFilmicToneMapping;
+  gl.shadowMap.enabled = true; gl.shadowMap.autoUpdate = false; gl.shadowMap.type = THREE.PCFSoftShadowMap; gl.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(52, 1, 0.05, 6000); scene.fog = new THREE.FogExp2(0xffffff, 0.001);
   const sun = new THREE.DirectionalLight(0xffffff, 3), sky = new THREE.HemisphereLight(0xffffff, 0x884422, 1); sun.castShadow = true;
   sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 260 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
@@ -171,6 +171,17 @@ function makeWorld(THREE, canvas, S, tx = {}, fx = null) {
     scene.add(g); craft = { g, rotors, f }; dist = 2.6;
   }
 
+  /* damage you can see: blades that fly off, and smoke from a stopped motor or a wreck */
+  const bits = Array.from({ length: 10 }, () => { const m = new THREE.Mesh(rbox(0.1, 0.02, 0.003, 0.002), new THREE.MeshStandardMaterial({ color: '#2b2d31', roughness: 0.5 })); m.visible = false; m.castShadow = true; scene.add(m); return { m, life: 0, v: new THREE.Vector3(), w: new THREE.Vector3() }; }), smoke = Array.from({ length: 46 }, () => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: '#4a4a4c', transparent: true, opacity: 0, depthWrite: false })); m.visible = false; m.userData.flat = true; scene.add(m); return { m, life: 0, v: new THREE.Vector3() }; }), hpWas = [1, 1, 1, 1], stopT = [0, 0, 0, 0]; let bi = 0, si = 0, fume = 0;
+  const hub = (s, i) => { const a = S.rot(s.q, [craft.f.motors[i].x, craft.f.motors[i].y, 0.05]); return V(s.p[0] + a[0], s.p[1] + a[1], s.p[2] + a[2]); };
+  function wreck(s, dt) {
+    for (let i = 0; i < 4; i++) { if (hpWas[i] > 0 && s.health[i] === 0) for (let k = 0; k < 2; k++) { const b = bits[bi++ % bits.length], a = Math.random() * 6.28, u = 3 + Math.random() * 5; b.m.position.copy(hub(s, i)); b.v.set(-s.v[1] + Math.cos(a) * u, s.v[2] + 1 + Math.random() * 3, -s.v[0] + Math.sin(a) * u); b.w.set(Math.random() * 20, Math.random() * 30, Math.random() * 20); b.life = 9; b.m.visible = true; } hpWas[i] = s.health[i]; stopT[i] = s.dead[i] ? stopT[i] + dt : 0; }
+    for (const b of bits) { if (!b.m.visible) continue; b.life -= dt; if (b.life <= 0) { b.m.visible = false; continue; } const p = b.m.position, g0 = ter(-p.z, -p.x) + 0.01; if (p.y > g0) { b.v.y -= 9.8 * dt; b.v.multiplyScalar(1 - dt * 0.5); p.addScaledVector(b.v, dt); b.m.rotation.x += b.w.x * dt; b.m.rotation.y += b.w.y * dt; b.m.rotation.z += b.w.z * dt; } else { p.y = g0; b.m.rotation.x = b.m.rotation.z = 0; } }
+    if ((fume += dt) > 0.07) { fume = 0; const from = []; for (let i = 0; i < 4; i++) if (stopT[i] > 0 && stopT[i] < 14) from.push(i); if (s.crashed && s.t < 1e9 && (crashT += 0.07) < 12) from.push(0); if (!s.crashed) crashT = 0; for (const i of from) { const q = smoke[si++ % smoke.length]; q.m.position.copy(hub(s, i)); q.v.set((Math.random() - 0.5) * 0.3 - s.windNow[1] * 0.5, 0.5 + Math.random() * 0.4, (Math.random() - 0.5) * 0.3 - s.windNow[0] * 0.5); q.life = 1; q.m.visible = true; } }
+    for (const q of smoke) { if (!q.m.visible) continue; q.life -= dt / 2.2; if (q.life <= 0) { q.m.visible = false; continue; } q.m.position.addScaledVector(q.v, dt); q.m.scale.setScalar(0.12 + (1 - q.life) * 0.9); q.m.material.opacity = 0.42 * Math.min(1, q.life * 1.6); }
+  }
+  let crashT = 0;
+
   /* route, track, blown dust */
   const route = new THREE.Group(); scene.add(route);
   function setMission(ms) {
@@ -201,17 +212,18 @@ function makeWorld(THREE, canvas, S, tx = {}, fx = null) {
   function pipeline() {
     if (comp) { comp.dispose(); comp = null; } W = 0; if (!fx || !quality) return;
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }); comp = new fx.EffectComposer(gl, rt); comp.addPass(new fx.RenderPass(scene, cam));
-    if (quality > 1) { const a = new fx.GTAOPass(scene, cam, 4, 4); a.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1, scale: 1.1, samples: 12 }); a.blendIntensity = 0.85;
+    if (quality > 1) { const a = new fx.GTAOPass(scene, cam, 4, 4); a.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1, scale: 1.1, samples: 12 }); a.blendIntensity = 0.85; const full = a.setSize; a.setSize = (x, y) => full.call(a, Math.ceil(x / 2), Math.ceil(y / 2)); // corner shading at half size: it is soft anyway, and this is most of its cost
       // cut-out leaves, soft shadows, grass, water and the sky would be drawn as solid sheets here, so leave them out
       const draw = a.render; a.render = function (...v) { const off = []; const hide = a._overrideVisibility, show = a._restoreVisibility; a._overrideVisibility = function () { hide.call(a); scene.traverse(q => { if (q.visible && q.userData.flat) { off.push(q); q.visible = false; } }); }; a._restoreVisibility = function () { show.call(a); off.forEach(q => { q.visible = true; }); off.length = 0; }; try { draw.apply(a, v); } finally { delete a._overrideVisibility; delete a._restoreVisibility; } }; comp.addPass(a); }
     comp.addPass(new fx.UnrealBloomPass(new THREE.Vector2(4, 4), 0.16, 0.7, 0.92)); comp.addPass(new fx.OutputPass()); parts.grade = new fx.ShaderPass(GRADE); comp.addPass(parts.grade);
   }
-  function setQuality(q) { quality = q; slow = 0; const n = [1024, 3072, 4096][q]; if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } } pipeline(); }
+  function setQuality(q) { quality = q; slow = 0; turn = 0; const n = [1024, 3072, 4096][q]; if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } } pipeline(); }
 
-  let W = 0, H = 0, res = 1, tilt = -12.4; gl.info.autoReset = false; const chuteUp = new THREE.Vector3(0, 1, 0);
+  let W = 0, H = 0, turn = 0, res = 1, tilt = -12.4; gl.info.autoReset = false; const chuteUp = new THREE.Vector3(0, 1, 0);
   // g (optional) comes from the open-world part: { cam: { p, look, fov }, focus: [x, y, z], w: weather, scene: what to draw }
   function render(s, dt, now, g) {
-    const w = canvas.clientWidth, h = canvas.clientHeight; gl.info.reset(); if (w !== W || h !== H) { W = w; H = h; const pr = Math.min(devicePixelRatio || 1, [1, 1.5, 2][quality]) * res; gl.setPixelRatio(pr); gl.setSize(w, h, false); if (comp) { comp.setPixelRatio(pr); comp.setSize(w, h); } cam.aspect = w / Math.max(1, h); cam.updateProjectionMatrix(); }
+    const w = canvas.clientWidth, h = canvas.clientHeight; gl.info.reset(); if (w !== W || h !== H) { W = w; H = h; const pr = Math.min(devicePixelRatio || 1, [1, 1.5, 2][quality], Math.max(1, Math.sqrt(3e6 / (w * h)))) * res; /* at most 3 million pixels */ gl.setPixelRatio(pr); gl.setSize(w, h, false); if (comp) { comp.setPixelRatio(pr); comp.setSize(w, h); } cam.aspect = w / Math.max(1, h); cam.updateProjectionMatrix(); }
+    gl.shadowMap.needsUpdate = turn++ % 2 === 0 || turn < 5; // shadows are redrawn every other frame
     // sun, sky and haze
     const a = (s.o.hour - 6) / 24 * 2 * Math.PI, el = Math.sin(a), sd = new THREE.Vector3(Math.cos(a) * 0.9, el, 0.42).normalize(), day = THREE.MathUtils.smoothstep(sd.y, -0.14, 0.22), low = 1 - THREE.MathUtils.smoothstep(sd.y, 0.06, 0.5);
     const w0 = g && g.w || { cover: 0.22, gloom: 0, haze: 0, mist: 0, rain: 0, wet: 0 }, dim = 1 - 0.9 * THREE.MathUtils.smoothstep(w0.cover, 0.68, 0.97), thick = Math.min(1, w0.haze / 3);
@@ -222,6 +234,7 @@ function makeWorld(THREE, canvas, S, tx = {}, fx = null) {
     // aircraft
     const p = V(...s.p); craft.g.position.copy(p); craft.g.quaternion.set(-s.q[2], s.q[3], -s.q[1], s.q[0]);
     const wm = craft.f.mach * 240 / craft.f.R; craft.rotors.forEach((r, i) => { const k = Math.min(1, s.mw[i] / (wm * 0.35)); r.h.rotation.y -= r.s * Math.min(s.mw[i], 23) * dt; const hp = s.health[i]; r.disc.material.opacity = hp ? 0.3 * k : 0; r.disc.scale.setScalar(hp < 1 ? 0.8 : 1); r.bm.opacity = 1 - 0.62 * k; r.bl[0].visible = hp > 0; r.bl[1].visible = hp > 0; r.bl[0].scale.x = hp < 1 ? 0.62 : 1; });
+    wreck(s, dt);
     if (s.chute) { const c = s.chute, w = s.windNow, u = V(w[0] - s.v[0], w[1] - s.v[1], w[2] - s.v[2]), op = Math.max(0.12, c.open), R = s.f.chute.dia / 2; if (u.length() < 0.4 || s.contact) u.set(0.5, 0.35, 0.2); u.normalize(); canopy.visible = s.t - c.t > 0.2; canopy.scale.set(R * op, R * 1.35, R * op); chuteUp.lerp(u, 0.2).normalize(); canopy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), chuteUp); canopy.position.copy(p).addScaledVector(chuteUp, R * 1.55); } else { canopy.visible = false; chuteUp.set(0, 1, 0); }
     skyU.t.value = now; if (campus) { const f = craft.f, down = s.landed && s.thrust < 1 ? 0 : s.thrust / (f.mass * s.site.g); wind.p.value.set(p.x, p.y, p.z, down * 1.5 * Math.exp(-Math.max(0, s.agl) / 1.6)); campus.update(s, dt, now, sd, day, sun.target.position, shadowHalf, w0); }
     if (p.distanceTo(last) > 0.25 && !s.landed && tn < TN) { ta.setXYZ(tn++, p.x, p.y, p.z); ta.needsUpdate = true; tg.setDrawRange(0, tn); last.copy(p); }
@@ -244,7 +257,7 @@ function makeWorld(THREE, canvas, S, tx = {}, fx = null) {
     cam.updateProjectionMatrix(); dome.position.copy(cam.position); if (campus) campus.lod(cam.position); if (comp) { parts.grade.uniforms.t.value = now % 10; comp.render(); } else gl.render(scene, cam);
   }
   // still picture from any point (used for checking the scenery)
-  function shot(from, to, fov) { cam.up.set(0, 1, 0); cam.position.set(...from); cam.lookAt(...to); cam.fov = fov || 52; cam.updateProjectionMatrix(); dome.position.copy(cam.position); if (campus) campus.lod(cam.position); if (comp) comp.render(); else gl.render(scene, cam); return canvas.toDataURL('image/jpeg', 0.9); }
+  function shot(from, to, fov) { gl.shadowMap.needsUpdate = true; cam.up.set(0, 1, 0); cam.position.set(...from); cam.lookAt(...to); cam.fov = fov || 52; cam.updateProjectionMatrix(); dome.position.copy(cam.position); if (campus) campus.lod(cam.position); if (comp) comp.render(); else gl.render(scene, cam); return canvas.toDataURL('image/jpeg', 0.9); }
   const eye = () => { const d = new THREE.Vector3(); cam.getWorldDirection(d); return { n: S.Campus.N0 - cam.position.z, e: S.Campus.E0 + cam.position.x, z: cam.position.y, f: [-d.z, d.x, d.y], fov: cam.fov, aspect: cam.aspect }; };
   // the line of sight through a point of the picture, in the simulator's metres
   const ray = (cx, cy) => { const r = canvas.getBoundingClientRect(), v = new THREE.Vector3((cx - r.left) / r.width * 2 - 1, 1 - (cy - r.top) / r.height * 2, 0.5).unproject(cam).sub(cam.position).normalize(), o = cam.position; return { o: [-o.z, -o.x, o.y], d: [-v.z, -v.x, v.y] }; };

@@ -5,7 +5,7 @@
 <title>IIT Kamand drone simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Click anywhere on the IIT Mandi campus at Kamand and the drone flies there. Results show inputs, outputs, states, forces and rotor thrusts in MATLAB style.">
-<meta name="claude:search" content="A quadcopter flight simulator in JavaScript on the real IIT Mandi North and South Campus at Kamand. Click anywhere and the 1.5 kg F450 drone flies there. Tabs: Map, Drone, World, Results. Six flight controllers: PID, LQR, geometric, sliding mode, neural net and one that learns in flight. Weather, wind, propeller damage, parachute, GPS and sensor errors. Results in MATLAB style: state-space matrices A, B, C, D, step responses of roll, pitch, yaw and height, rise time and overshoot tables, path tracking, all twelve states, inputs, outputs, forces, rotation rates and the thrust of each rotor, with a MATLAB script and CSV download. Also: drone simulator, control systems, LQR, state-space model.">
+<meta name="claude:search" content="A quadcopter flight simulator in JavaScript on the real IIT Mandi North and South Campus at Kamand. Click anywhere and the 1.5 kg F450 drone flies there. Tabs: Map, Drone, World, Results. Four flight controllers: P, PD, PID and MPC. Weather, wind, damage to any rotor, radio, GPS, compass, battery and parachute failures, and trip video recording. Results in MATLAB style: state-space matrices A, B, C, D, step responses of roll, pitch, yaw and height, rise time and overshoot tables, path tracking, all twelve states, inputs, outputs, forces, rotation rates and the thrust of each rotor, with a MATLAB script and CSV download. Also: drone simulator, control systems, LQR, state-space model.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600&display=swap">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M8 8l16 16M24 8L8 24%27 stroke=%27%230072BD%27 stroke-width=%273%27/%3E%3Cg fill=%27none%27 stroke=%27%23D95319%27 stroke-width=%272.4%27%3E%3Ccircle cx=%277%27 cy=%277%27 r=%275%27/%3E%3Ccircle cx=%2725%27 cy=%277%27 r=%275%27/%3E%3Ccircle cx=%277%27 cy=%2725%27 r=%275%27/%3E%3Ccircle cx=%2725%27 cy=%2725%27 r=%275%27/%3E%3C/g%3E%3C/svg%3E">
@@ -17,7 +17,7 @@
     <div id="top">
       <div id="head"><h1>IIT Kamand drone simulator</h1>
         <div id="go" class="glass" role="status"><b id="gon">Ready to fly</b><p id="gow">Click anywhere and the drone flies there</p><div class="bar" hidden><i id="gob"></i></div><div class="acts" id="gor" hidden><button id="gostop">Stop</button><button id="goland">Land</button><button id="gohome">Home</button><button id="goinfo" hidden>About it</button></div></div></div>
-      <div id="tools"><div id="cams" class="glass seg" role="group" aria-label="Camera"></div><button id="wide" class="glass">Hide panel</button></div>
+      <div id="tools"><div id="cams" class="glass seg" role="group" aria-label="Camera"></div><button id="film" class="glass" aria-pressed="false"><i></i><span>Record</span></button><button id="wide" class="glass">Hide panel</button></div>
     </div>
     <p id="toast" class="glass" role="log" hidden></p>
     <div id="hud"><svg viewBox="-50 -50 100 100" aria-hidden="true"><defs><clipPath id="hc"><circle r="46"/></clipPath></defs><g clip-path="url(#hc)"><g id="hz"><rect x="-90" y="-160" width="180" height="160" fill="#4DBEEE"/><rect x="-90" width="180" height="160" fill="#7a6a55"/><path d="M-90 0H90M-14 -15H14M-14 15H14" stroke="#fff" stroke-width="1.6"/></g></g><path d="M-30 0H-10L0 8L10 0H30" fill="none" stroke="#D95319" stroke-width="5"/><circle r="46" fill="none" stroke="#fff" stroke-width="3"/></svg><div id="nums"></div></div>
@@ -34,7 +34,7 @@
     <div class="page" data-page="map">
       <section><div id="mapbox"><canvas id="map" role="img" aria-label="Map of the campus. Click a spot to fly there"></canvas><div id="mapz" class="seg" role="group" aria-label="Part of the map"></div></div><p class="note">Click a spot and the drone flies there. North is up.</p></section>
       <section><h2>Go to a place</h2><div class="pair"><select id="where2" aria-label="Place"></select><button class="go" id="gway">Fly there</button></div></section>
-      <section id="trips"><h2>Trips</h2><div class="two"><button id="mcross">North to South</button><button id="mback">South to North</button><button id="mscee">Fly to SCEE</button><button id="mtour">Campus tour</button></div></section>
+      <section id="trips"><h2>Trips</h2><label class="chk" style="margin:-4px 0 8px"><input type="checkbox" id="filmtrip">Record a video of each trip</label><div class="two"><button id="mcross">North to South</button><button id="mback">South to North</button><button id="mscee">Fly to SCEE</button><button id="mtour">Campus tour</button></div></section>
     </div>
 
     <div class="page" data-page="drone">
@@ -45,8 +45,17 @@
       <section id="ctl"><h2>Flight controller</h2><div id="ctls" class="ctls" role="group" aria-label="Flight controller"></div><p class="note" id="ctlnote"></p></section>
       <details><summary>Fly by hand</summary><div class="body"><div class="sticks"><div class="stick" id="sl"><i></i><span>Climb, turn</span></div><div class="stick" id="sr"><i></i><span>Move</span></div></div><p class="note">Drag a stick. Let go and it holds position. A USB transmitter works too.</p><ul id="keys2"><li><kbd>W A S D</kbd> move</li><li><kbd>Arrows</kbd> climb, turn</li><li><kbd>Space</kbd> stop</li><li><kbd>F</kbd> take off</li><li><kbd>L</kbd> land</li><li><kbd>H</kbd> home</li><li><kbd>C</kbd> camera</li><li><kbd>P</kbd> photo</li></ul></div></details>
       <details><summary>Camera and photos</summary><div class="body"><div class="two"><button id="gphoto">Take a photo</button><button id="gautop" aria-pressed="false">Every 4 s</button></div><label for="tilt">Drone camera points <output id="tilto">12° down</output></label><input type="range" id="tilt" min="0" max="85" step="1" value="12"><p id="shotn" class="note"></p><div id="shots"></div></div></details>
-      <details><summary>Aircraft and load</summary><div class="body"><div id="crafts" class="seg" role="group" aria-label="Aircraft"></div><p class="note" id="cnote"></p><label for="pay">Extra load <output id="payo"></output></label><input type="range" id="pay" min="0" max="1500" step="50"><label class="chk"><input type="checkbox" id="sens" checked>Real sensor errors (GPS, compass, barometer)</label><label class="chk"><input type="checkbox" id="skip">Skip the safety checks before take-off</label></div></details>
-      <details><summary>Damage and failures</summary><div class="body"><div id="chip" class="seg" role="group" aria-label="How bad"></div><div class="four" id="hurt"><button data-n="1">1 prop</button><button data-n="2">2 props</button><button data-n="3">3 props</button><button data-n="0">Repair</button></div><div class="two" id="faults"></div></div></details>
+      <details><summary>Aircraft and load</summary><div class="body"><div id="crafts" class="seg" role="group" aria-label="Aircraft"></div><p class="note" id="cnote"></p><label for="pay">Extra load <output id="payo"></output></label><input type="range" id="pay" min="0" max="1500" step="50"><label class="chk"><input type="checkbox" id="sens" checked>Real sensor errors (GPS, compass, barometer)</label></div></details>
+      <details id="dmg"><summary>Damage and failures</summary><div class="body">
+        <p class="note">Pick what goes wrong, then tap a rotor. It works on the ground and in the air.</p>
+        <div id="chip" class="seg" role="group" aria-label="What goes wrong"></div>
+        <div id="quad" role="group" aria-label="Rotors, seen from above"></div>
+        <label for="loss">Lift lost on a chipped propeller <output id="losso"></output></label><input type="range" id="loss" min="10" max="60" step="5">
+        <div class="two"><button id="hitall">Damage all four</button><button id="repair" class="go">Repair everything</button></div>
+        <p class="lab" style="margin-top:8px">When a rotor is damaged but can still fly</p><div id="react" class="seg" role="group" aria-label="When a rotor is damaged"></div>
+        <p class="lab" style="margin-top:8px">Other failures</p><div class="two" id="faults"></div>
+        <label class="chk"><input type="checkbox" id="skip">Let it take off even when damaged</label>
+        <p class="lab" style="margin-top:8px">What happened</p><ol id="events"></ol></div></details>
       <details id="live"><summary>Live readings</summary><div class="body"><dl id="telem"></dl></div></details>
     </div>
 
@@ -70,7 +79,6 @@
   </aside>
 </main>
 <script src="campus.js"></script>
-<script src="policy.js"></script>
 <script src="controllers.js"></script>
 <script src="sensors.js"></script>
 <script src="sim.js"></script>

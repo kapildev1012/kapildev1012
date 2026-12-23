@@ -137,6 +137,7 @@
   }
 
   /* ---------- simulator ---------- */
+  const WHERE = ['front right', 'rear left', 'front left', 'rear right'];
   class Sim {
     constructor(o) {
       o = Object.assign({ site: 'kamand', airframe: 'home', hour: 12, wind: 0, windDir: 0, turb: 0.2, seed: 1, soc: 1, payload: 0, ground: true, control: 'pid', rain: 0, sensors: false }, o);
@@ -148,7 +149,7 @@
       this.air = airAt(this.site, o.hour, this.p[2]);
       this.batt = { soc: o.soc, T: f.heater || this.air.T, V: 0, I: 0, wh: 0 }; this.batt.V = f.cells * cellVolts(o.soc);
       this.gust = [0, 0, 0]; this.windNow = [0, 0, 0];
-      this.rc = [1500, 1500, 1000, 1500, 1000, 1000, 1000, 1000]; this.radio = true; this.vision = true;
+      this.rc = [1500, 1500, 1000, 1500, 1000, 1000, 1000, 1000]; this.radio = true; this.vision = true; this.compass = 0; /* degrees off */ this.lost = false; this.jam = false; // compass error, position given up, parachute jammed
       this.mode = 'STABILIZE'; this.armed = false; this.crashed = false; this.landed = true; this.done = false;
       this.mission = SQUARE.map(m => Object.assign({}, m)); this.wp = 0; this.leg = null; this.reached = [];
       this.bias = [0, 0, 0]; this.rand(); this.home = null; this.int = [0, 0, 0]; this.hold = null; this.yawT = 0;
@@ -173,8 +174,12 @@
       return w;
     }
 
-    /* damage: 1 = good, 0.7 = chipped (30% of its lift gone), 0 = propeller gone */
-    get damaged() { return this.health.filter(h => h < 1).length; }
+    /* damage: 1 = good, 0.7 = chipped (30% of its lift gone), 0 = propeller gone; dead = the motor has stopped */
+    get damaged() { return this.health.filter((h, i) => h < 1 || this.dead[i]).length; }
+    get flyable() { return this.health.every((h, i) => h > 0 && !this.dead[i]); }
+    // set one rotor to 'ok', 'chip', 'gone' or 'stop', on the ground or in the air
+    setRotor(i, k, left = 0.7) { const was = this.rotorState(i); this.dead[i] = k === 'stop'; this.health[i] = k === 'chip' ? left : k === 'gone' ? 0 : 1; if (k !== 'ok') this.hurtT = this.t; this.say(k === 'ok' ? `${was === 'stop' ? 'Motor' : 'Propeller'} ${i + 1} repaired` : k === 'stop' ? `Motor ${i + 1} stopped (${WHERE[i]})` : `Propeller ${i + 1} ${k === 'chip' ? `chipped, ${Math.round((1 - left) * 100)}% of its lift lost` : 'broken off'} (${WHERE[i]})`); }
+    rotorState(i) { return this.dead[i] ? 'stop' : this.health[i] === 0 ? 'gone' : this.health[i] < 1 ? 'chip' : 'ok'; }
     hurt(i, h, why) { if (h >= this.health[i]) return; this.health[i] = h; this.hurtT = this.t; this.say(`Propeller ${i + 1} ${h ? 'chipped' : 'broken off'}${why ? ': ' + why : ''}. Damage ${this.damaged} of 4`); }
     damage(n, h) { [0, 2, 1, 3].slice(0, n).forEach(i => this.hurt(i, h)); } // front pair first, as in a tree strike
     repair() { this.health = [1, 1, 1, 1]; this.dead = [false, false, false, false]; }
@@ -186,7 +191,7 @@
       if (this.rc[2] > 1050) e.push('Throttle is not down');
       if (!this.radio) e.push('No radio signal');
       if (!this.vision) e.push('No position: GPS is not working');
-      if (this.damaged) e.push(`Replace ${this.damaged} damaged propeller${this.damaged > 1 ? 's' : ''}`);
+      if (this.damaged) e.push(this.damaged > 1 ? `${this.damaged} rotors are damaged` : `${this.dead.some(Boolean) ? 'motor' : 'propeller'} ${1 + this.health.findIndex((h, i) => h < 1 || this.dead[i])} is damaged`); if (Math.abs(this.compass) > 20) e.push('the compass does not agree with the GPS');
       if (this.batt.soc < 0.3) e.push('Battery below 30%');
       if (this.tilt > 15) e.push('Aircraft is not level');
       const k = this.twr; if (k < 1.2) e.push(`Rotors can lift only ${Math.round(k * 100)}% of the weight in this air`);
@@ -198,7 +203,7 @@
       const e = this.param.ARMING_SKIPCHK ? [] : this.prearm();
       if (e.length) { e.forEach(m => this.say('PreArm: ' + m)); return false; }
       this.armed = true; this.armT = this.t; this.done = false; this.wp = 0; this.leg = null; this.reached = []; this.int = [0, 0, 0]; this.trim = [0, 0, 0]; this.loss = this.sinkT = 0; this.home = this.est().p; this.frame = this.homeError > 30 ? [0, 0, this.ter(0, 0) + this.f.legH] : null; this.yawT = yawOf(this.q);
-      this.fs = {}; this.tf = undefined; this.say('Arming motors'); return true;
+      this.fs = {}; this.lost = false; this.tf = undefined; this.say('Arming motors'); return true;
     }
     disarm(why) { if (!this.armed) return; this.armed = false; this.cmd = [0, 0, 0, 0]; this.say('Disarming motors' + (why ? ': ' + why : '')); }
     setMode(m, why) {
@@ -215,7 +220,7 @@
 
     /* autopilot, 250 Hz */
     control(dt) {
-      const f = this.f, rc = this.rc, P = this.param, g = this.site.g, E = this.est(), U = this.U; this.tgt = this.Fd = null; U[0] = U[1] = U[2] = U[3] = 0; // tgt, Fd, U: what it wants, kept for the graphs
+      const f = this.f, rc = this.rc, P = this.param, g = this.site.g, E = this.est(), U = this.U; this.quiet = this.landed || Math.hypot(E.v[0], E.v[1]) > 1 || Math.abs(E.v[2]) > 0.3 ? 0 : (this.quiet || 0) + dt; /* seconds of standing still: P and PD stop a little off target and get no closer */ this.tgt = this.Fd = null; U[0] = U[1] = U[2] = U[3] = 0; // tgt, Fd, U: what it wants, kept for the graphs
       // flight mode switch (SwC on channel 6), ArduCopter PWM bands
       const sw = rc[5] < 1231 ? 1 : rc[5] < 1361 ? 2 : rc[5] < 1491 ? 3 : rc[5] < 1621 ? 4 : rc[5] < 1750 ? 5 : 6;
       if (this.radio && sw !== this.sw) { if (this.sw) this.setMode(P['FLTMODE' + sw]); this.sw = sw; }
@@ -232,12 +237,14 @@
       S.r = P.FS_THR_ENABLE && thr < P.FS_THR_VALUE ? (S.r || 0) + dt : 0;
       if (S.r > 0.5 && !S.radio) { S.radio = 1; if (this.landed) return this.disarm('radio lost on the ground'); this.setMode(this.vision ? 'RTL' : 'LAND', 'radio failsafe'); }
       if (!this.vision && !S.nav && this.mode !== 'STABILIZE') { S.nav = 1; this.setMode('LAND', 'position lost'); }
+      if (this.lost && this.mode !== 'LAND' && this.mode !== 'STABILIZE') this.setMode('LAND', 'compass error, coming straight down');
+      if (this.agl > 2) S.flew = 1; S.gnd = S.flew && this.contact >= 2 && this.mode !== 'LAND' && this.mode !== 'STABILIZE' && !(this.mode === 'RTL' && this.phase === 3) && !(this.mode === 'LOITER' && rc[2] < 1450) ? (S.gnd || 0) + dt : 0; if (S.gnd > 1.5) { S.gnd = 0; this.setMode('LAND', 'too weak to stay up, it is on the ground'); }
       if (this.batt.soc < 0.25 && !S.b1) { S.b1 = 1; if (this.mode !== 'LAND') this.setMode('RTL', 'battery low'); }
       if (this.batt.soc < 0.1 && !S.b2) { S.b2 = 1; this.setMode('LAND', 'battery critical'); }
       if (this.homeError > P.FENCE_RADIUS && !S.fence) { S.fence = 1; this.setMode('RTL', 'fence'); }
       if (this.t - this.armT < 1.5) { this.cmd = this.cmd.map(() => 0.12 * maxSpeed(f, this.air, this.batt.V)); return; } // spool up
 
-      const H = this.home, hz = H[2], Tmax = rotor(f, this.air, maxSpeed(f, this.air, this.batt.V), 0).T * 4, W = f.mass * g;
+      const H = this.home, hz = H[2], Tmax = rotor(f, this.air, maxSpeed(f, this.air, this.batt.V), 0).T * 4, W = f.mass * g; this.lift = Tmax; // what the motors can give right now, for the controller that plans ahead
       const sx = clamp((rc[1] - 1500) / 500, -1, 1), sy = clamp((rc[0] - 1500) / 500, -1, 1), sz = clamp((thr - 1500) / 500, -1, 1), syaw = clamp((rc[3] - 1500) / 500, -1, 1);
       const yaw = yawOf(this.q), tiltMax = f.tilt * PI / 180; let F, idle = false;
       if (this.mode === 'STABILIZE') {
@@ -262,7 +269,7 @@
             if (this.n % 40 === 0 || this.tfLeg !== l) { this.tfLeg = l; let h = -1e9; for (let s = 0; s <= 90 && s <= rem + 6; s += 5) h = Math.max(h, topOver(this.site, gx + l.d[0] * s, gy + l.d[1] * s, this.wide) - s * 0.8 * f.climb / vmax); this.tfTop = h; }
             if (this.tf === undefined) this.tf = E.p[2]; const aim = this.tfTop + agl + f.legH; this.tf += clamp(aim - this.tf, -f.climb * 0.8 * dt, f.climb * dt); tz = this.tf; if (aim - E.p[2] > Math.min(4, agl * 0.4)) l.v = Math.min(l.v, 1.2); } // too low for what is ahead: slow down and climb first
           if (l.L > 1) this.maxDev = Math.max(this.maxDev, Math.abs((gx - l.a[0]) * -l.d[1] + (gy - l.a[1]) * l.d[0]));
-          return rem < 0.05 && Math.hypot(x - gx, y - gy) < 0.8 && Math.abs(tz - E.p[2]) < 0.8;
+          return rem < 0.05 && (Math.hypot(x - gx, y - gy) < 0.8 && Math.abs(tz - E.p[2]) < 0.8 || (l.late = (l.late || 0) + dt) > 5 && Math.hypot(x - gx, y - gy, tz - E.p[2]) < 7); // P and PD stop a little off target in wind: near enough
         };
         const landHere = (x, y) => {
           tp = [x, y]; vzOnly = this.agl > 4 ? -f.climb : -0.5;
@@ -275,12 +282,12 @@
           const it = this.mission[this.wp], next = () => { this.reached.push(this.wp); this.say('Reached command #' + (this.wp + 1)); this.wp++; };
           if (this.landed && thr < 1050) idle = true; // like ArduCopter: Auto takes off only once the throttle is raised
           else if (!it) this.setMode('LOITER', 'mission complete');
-          else if (it.cmd === 'TAKEOFF') { if (!this.hold) { this.hold = [E.p[0], E.p[1]]; this.say(`Takeoff to ${Math.round(it.alt)} m`); } tp = this.hold; tz = hz + it.alt; if (tz - E.p[2] < 0.4) { this.leg = { x: tp[0], y: tp[1] }; next(); } }
+          else if (it.cmd === 'TAKEOFF') { if (!this.hold) { this.hold = [E.p[0], E.p[1]]; this.say(`Takeoff to ${Math.round(it.alt)} m`); } tp = this.hold; tz = hz + it.alt; if (tz - E.p[2] < (this.quiet > 2 ? 4 : 0.4)) { this.leg = { x: tp[0], y: tp[1] }; next(); } }
           else if (it.cmd === 'WP') { const O = this.frame || H; if (goto(O[0] + it.x, O[1] + it.y, it.agl ? 0 : it.alt + O[2] - hz, it.agl)) next(); }
           else this.setMode(it.cmd, 'mission');
         } else if (m === 'RTL') {
           const alt = this.rtlAlt = this.phase ? this.rtlAlt : Math.max(P.RTL_ALT, E.p[2] - hz);
-          if (this.phase === 0) { if (this.landed) idle = true; else { this.hold = this.hold || [E.p[0], E.p[1]]; tp = this.hold; tz = hz + alt; if (tz - E.p[2] < 0.5) { this.phase = 1; this.leg = null; } } }
+          if (this.phase === 0) { if (this.landed) idle = true; else { this.hold = this.hold || [E.p[0], E.p[1]]; tp = this.hold; tz = hz + alt; if (tz - E.p[2] < (this.quiet > 2 ? 4 : 0.5)) { this.phase = 1; this.leg = null; } } }
           if (this.phase === 1) { // over home but too weak to climb back to the return height: land now rather than wear the battery down
             const there = goto(H[0], H[1], alt), weak = this.strain > 4 && Math.hypot(H[0] - E.p[0], H[1] - E.p[1]) < 3 && !(this.leg.L - this.leg.s > 0.05);
             if (there || weak) { if (!there) { this.say('Not enough lift to hold height: landing'); this.phase = 3; } else { this.phase = 2; S.w = this.t; } }
@@ -291,7 +298,7 @@
           const q = this.goal, dx = q.x - E.p[0], dy = q.y - E.p[1], L = Math.hypot(dx, dy), d = L > 0.3 ? [dx / L, dy / L] : [0, 0];
           if (this.phase === 0) { // straight up first, until everything on the way ahead can be cleared
             if (!this.hold) { const k = this.landed ? 0 : 0.9; this.hold = [E.p[0] + E.v[0] * k, E.p[1] + E.v[1] * k]; let h = -1e9; for (let s = 0; s <= 90 && s <= L + 6; s += 3) h = Math.max(h, topOver(this.site, E.p[0] + d[0] * s, E.p[1] + d[1] * s, this.wide) - Math.max(0, s - 4) * 0.7 * f.climb / vmax); this.up = h + Math.max(3, q.agl * 0.6) + f.legH; }
-            if (E.p[2] > this.up - 0.4 && !this.landed) { this.phase = 1; this.tf = E.p[2]; this.leg = { x: q.x, y: q.y, a: [E.p[0], E.p[1]], L, s: 0, v: clamp(E.v[0] * d[0] + E.v[1] * d[1], 0, vmax), d }; if (L > 5) this.yawT = Math.atan2(d[1], d[0]); }
+            if (E.p[2] > this.up - (this.quiet > 2 ? 3 : 0.4) && !this.landed) { this.phase = 1; this.tf = E.p[2]; this.leg = { x: q.x, y: q.y, a: [E.p[0], E.p[1]], L, s: 0, v: clamp(E.v[0] * d[0] + E.v[1] * d[1], 0, vmax), d }; if (L > 5) this.yawT = Math.atan2(d[1], d[0]); }
             else { tp = this.hold; tz = Math.max(this.up, E.p[2] - 0.2); }
           }
           if (this.phase === 1 && goto(q.x, q.y, 0, q.agl) && !q.there) { q.there = true; this.say(q.land ? 'Arrived, landing' : 'Arrived, holding position'); if (q.land) this.setMode('LAND', 'arrived'); }
@@ -312,7 +319,9 @@
         this.tgt = [tp[0], tp[1], vzOnly === null ? tz : NaN];
         if (!this.landed && vzOnly === null) { this.err2 += (tp[0] - this.p[0]) ** 2 + (tp[1] - this.p[1]) ** 2; this.errN++; } // tracking error against the moving target
         // when the motors run out of lift: high up, keep the lean and trade some height for position; close to roofs and trees, ease the lean to hold height (ArduCopter eases it at any height)
-        F = this.law.force(this, { E, tp, tv, ta, tz, vzOnly, yaw, tiltMax: Math.min(tiltMax, this.leanCap), blind: !this.vision }, dt);
+        F = this.law.force(this, { E, tp, tv, ta, tz, vzOnly, yaw, tiltMax: Math.min(tiltMax, this.leanCap), blind: !this.vision || this.lost }, dt);
+        if (this.compass) { const a = this.compass * PI / 180, c = Math.cos(a), s = Math.sin(a), x = F[0], y = F[1]; F[0] = x * c - y * s; F[1] = x * s + y * c; // it leans in the wrong direction, so it circles instead of holding still
+          S.cp = !this.lost && vzOnly === null && Math.hypot(tp[0] - E.p[0], tp[1] - E.p[1]) > 5 ? (S.cp || 0) + dt : 0; if (S.cp > 1.5) { this.lost = true; this.setMode('LAND', 'compass error, coming straight down'); } }
         const need = Math.max(F[2] / (0.8 * Tmax), this.full && E.v[2] < -0.6 && (vzOnly === null || E.v[2] < vzOnly - 0.6) ? 1 : 0), low = tiltMax - (tiltMax - PI / 18) * clamp((30 - this.agl) / 12, 0, 1), want = Math.max(low, Math.min(tiltMax * 1.2, Math.acos(clamp(need, 0, 1)))); this.leanCap += (want - this.leanCap) * dt / 0.5;
       }
       if (idle) { this.cmd = this.cmd.map(() => 0.12 * maxSpeed(f, this.air, this.batt.V)); return; }
@@ -337,6 +346,7 @@
       this.sinkT = this.v[2] < -c.sink ? this.sinkT + dt : 0;
       if (err > PI / 6) { if (!this.loss) this.lossZ = z; else if (z >= this.lossZ) { this.loss = 0; return false; } this.loss += dt; } else this.loss = Math.max(0, this.loss - dt);
       if (this.loss < 1 && this.sinkT < 1) return false;
+      if (this.jam) { if (!this.jammed) { this.jammed = true; this.say('Parachute: jammed, it did not open'); } return false; }
       this.chute = { t: this.t, open: 0, z: this.alt, after: this.t - (this.hurtT || this.t) }; this.say('Parachute: Released'); this.disarm('parachute'); return true;
     }
 
