@@ -18,7 +18,7 @@ function makeMarks(THREE, h) {
   function update(g, dt, now) {
     const e = g.eye; hover.visible = hoverDot.visible = goal.visible = goalDot.visible = wave.visible = beam.visible = task.visible = false;
     if (g.hover) { const r = size(g.hover, e); lay(hover, g.hover, r); lay(hoverDot, g.hover, r); }
-    if (g.goal) { const r = size(g.goal.p, e) * 1.25; lay(goal, g.goal.p, r); lay(goalDot, g.goal.p, r); shine(beam, g.goal.p, 0.35, e, 24); if (!still && !g.goal.done) { const k = now * 0.8 % 1; lay(wave, g.goal.p, r * (1 + k * 1.3)); wave.material.opacity = 0.55 * (1 - k); } }
+    if (g.goal) { const r = size(g.goal.p, e) * 1.25; lay(goal, g.goal.p, r); lay(goalDot, g.goal.p, r); if (!g.goal.done) shine(beam, g.goal.p, 0.35, e, 24); if (!still && !g.goal.done) { const k = now * 0.8 % 1; lay(wave, g.goal.p, r * (1 + k * 1.3)); wave.material.opacity = 0.55 * (1 - k); } }
     if (g.task) shine(task, g.task, 1.6, e, 40);
     let k = 0; for (const p of g.path || []) { if (k >= N) break; P(p, o.position); o.scale.setScalar(Math.max(0.09, o.position.distanceTo(e) * 0.0028)); o.updateMatrix(); way.setMatrixAt(k++, o.matrix); } way.count = k; way.visible = k > 0; way.instanceMatrix.needsUpdate = true;
     rain.visible = g.rain > 0.15; if (rain.visible) { rU.t.value = now % 500; rU.c.value.copy(e); rU.v.value.set(-(g.wind[1] || 0) * 0.8, -7.5, -(g.wind[0] || 0) * 0.8); rU.a.value = Math.min(0.5, 0.12 + g.rain * 0.012); rg.setDrawRange(0, 2 * Math.round(Math.min(1, 0.25 + g.rain / 40) * RN)); const l = 0.16 + 0.62 * (1 - g.night); rU.k.value.setRGB(l * 0.95, l, l * 1.06); }

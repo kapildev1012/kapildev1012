@@ -48,8 +48,8 @@
     return { T, Q: f.cq * q * f.R * (1 + 6 * over), M };
   }
   // Fastest steady speed: motor voltage balance V = Rm (Q kv + I0) + w / kv, then the tip Mach limit
-  function maxSpeed(f, air, V) {
-    const c = f.cq * air.rho * f.A * Math.pow(f.R, 3) * f.kv * f.rm, b = 1 / f.kv, v = Math.max(0, V - f.i0 * f.rm);
+  function maxSpeed(f, air, V, kr = 1, kq = 1, ki = 1) { // kr, kq, ki: winding resistance, propeller drag and friction against a new part
+    const c = f.cq * kq * air.rho * f.A * Math.pow(f.R, 3) * f.kv * f.rm * kr, b = 1 / f.kv, v = Math.max(0, V - f.i0 * ki * f.rm * kr);
     const w = c > 1e-12 ? (-b + Math.sqrt(b * b + 4 * c * v)) / (2 * c) : v / b;
     return Math.min(w, f.mach * air.a / f.R);
   }
@@ -108,7 +108,7 @@
     else { const s = Math.sqrt(1 + z[2] - x[0] - y[1]) * 2; q = [(x[1] - y[0]) / s, (z[0] + x[2]) / s, (z[1] + y[2]) / s, s / 4]; }
     return q;
   }
-  function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function rng(seed) { let a = seed >>> 0; const f = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; f.get = () => a; f.set = v => { a = v; }; return f; }
 
   // North to South: from the Village Square over the ridge, down the stream's valley and onto the South Campus ground.
   // Heights are measured from the Village Square, which lies about 60 m above the South Campus, so the last ones are negative.
@@ -126,18 +126,23 @@
 
   // Scripted pilot with a FlySky-style transmitter: rudder arm, SwC to Auto, throttle up.
   function pilot(events) {
-    let stage = 0; const fired = {};
-    return s => {
+    let stage = 0, fired = {};
+    const run = s => {
       if (stage === 0 && s.t > 0.5) { s.rc[2] = 1000; s.rc[3] = 2000; stage = 1; }
       if (stage === 1 && s.armed) { s.rc[3] = 1500; s.rc[5] = 1500; stage = 2; }
       if (stage === 2 && s.mode === 'AUTO') { s.rc[2] = 1500; stage = 3; }
       if (stage === 3 && s.damaged && s.health.every(h => h > 0) && s.t - s.hurtT > 2 && s.rc[5] !== 2000 && !(s.opt && s.opt.stay)) { s.rc[5] = 2000; s.say('Pilot sees damage and switches to RTL'); }
       if (stage === 3) (events || []).forEach((e, i) => { if (!fired[i] && e.when(s)) { fired[i] = 1; e.do(s); } });
     };
+    run.get = () => ({ stage, fired }); run.set = o => { stage = o.stage; fired = o.fired; }; return run;
   }
 
   /* ---------- simulator ---------- */
   const WHERE = ['front right', 'rear left', 'front left', 'rear right'];
+  // plain JSON loses NaN, infinity, minus zero and undefined; these two keep them
+  const SKIP = new Set(['site', 'ter', 'f', 'law', 'nav', 'rand', 'air', 'twin', 'fx', 'preview', 'tfLeg']);
+  const freeze = v => v === undefined ? { $: 'u' } : typeof v === 'number' ? Number.isFinite(v) ? Object.is(v, -0) ? { $: '-0' } : v : { $: String(v) } : v === null || typeof v !== 'object' ? v : Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v, freeze) : Object.fromEntries(Object.entries(v).filter(e => typeof e[1] !== 'function').map(([k, x]) => [k, freeze(x)]));
+  const thaw = v => v === null || typeof v !== 'object' ? v : Array.isArray(v) ? v.map(thaw) : '$' in v ? v.$ === 'u' ? undefined : +v.$ : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, thaw(x)]));
   class Sim {
     constructor(o) {
       o = Object.assign({ site: 'kamand', airframe: 'home', hour: 12, wind: 0, windDir: 0, turb: 0.2, seed: 1, soc: 1, payload: 0, ground: true, control: 'pid', rain: 0, sensors: false }, o);
@@ -154,6 +159,7 @@
       this.mission = SQUARE.map(m => Object.assign({}, m)); this.wp = 0; this.leg = null; this.reached = [];
       this.bias = [0, 0, 0]; this.rand(); this.home = null; this.int = [0, 0, 0]; this.hold = null; this.yawT = 0;
       this.nav = o.sensors && this.site.gps && Sensors ? new Sensors.Sensors(this, rng(o.seed * 7 + 3)) : null; this.wide = this.nav ? 6 : 2; /* keep further from walls and trees than GPS can be wrong */ this.rt = [0, 0, 0, 0]; this.FT = [0, 0, 0]; this.FD = [0, 0, 0]; this.FN = [0, 0, 0]; this.M = [0, 0, 0]; this.U = [0, 0, 0, 0]; this.tgt = null; this.log = []; this.msgs = []; this.thrust = 0; this.sw = 0; this.maxAlt = 0; this.dist = 0; this.maxTilt = 0; this.maxMach = 0; this.maxDev = 0;
+      this.twin = null; this.fx = null; this.amps = [0, 0, 0, 0]; this.touch = [0, 0, 0, 0, 0, 0, 0, 0]; this.jolt = 0; // twin: the lasting record of one drone (twin/twin.js); fx: what its wear and damage do to the physics
     }
     // swap the flight controller, even in the air
     setControl(id) { this.law = Controllers.make(id, this.f, this.site.g); this.o.control = this.law.id; this.int = [0, 0, 0]; this.trim = [0, 0, 0]; }
@@ -175,14 +181,15 @@
     }
 
     /* damage: 1 = good, 0.7 = chipped (30% of its lift gone), 0 = propeller gone; dead = the motor has stopped */
-    get damaged() { return this.health.filter((h, i) => h < 1 || this.dead[i]).length; }
+    get worn() { return this.twin ? 0.97 : 1; } // a few hours of wear is not damage
+    get damaged() { return this.health.filter((h, i) => h < this.worn || this.dead[i]).length; }
     get flyable() { return this.health.every((h, i) => h > 0 && !this.dead[i]); }
     // set one rotor to 'ok', 'chip', 'gone' or 'stop', on the ground or in the air
-    setRotor(i, k, left = 0.7) { const was = this.rotorState(i); this.dead[i] = k === 'stop'; this.health[i] = k === 'chip' ? left : k === 'gone' ? 0 : 1; if (k !== 'ok') this.hurtT = this.t; this.say(k === 'ok' ? `${was === 'stop' ? 'Motor' : 'Propeller'} ${i + 1} repaired` : k === 'stop' ? `Motor ${i + 1} stopped (${WHERE[i]})` : `Propeller ${i + 1} ${k === 'chip' ? `chipped, ${Math.round((1 - left) * 100)}% of its lift lost` : 'broken off'} (${WHERE[i]})`); }
-    rotorState(i) { return this.dead[i] ? 'stop' : this.health[i] === 0 ? 'gone' : this.health[i] < 1 ? 'chip' : 'ok'; }
-    hurt(i, h, why) { if (h >= this.health[i]) return; this.health[i] = h; this.hurtT = this.t; this.say(`Propeller ${i + 1} ${h ? 'chipped' : 'broken off'}${why ? ': ' + why : ''}. Damage ${this.damaged} of 4`); }
+    setRotor(i, k, left = 0.7) { if (this.twin) return this.twin.setRotor(this, i, k, left); const was = this.rotorState(i); this.dead[i] = k === 'stop'; this.health[i] = k === 'chip' ? left : k === 'gone' ? 0 : 1; if (k !== 'ok') this.hurtT = this.t; this.say(k === 'ok' ? `${was === 'stop' ? 'Motor' : 'Propeller'} ${i + 1} repaired` : k === 'stop' ? `Motor ${i + 1} stopped (${WHERE[i]})` : `Propeller ${i + 1} ${k === 'chip' ? `chipped, ${Math.round((1 - left) * 100)}% of its lift lost` : 'broken off'} (${WHERE[i]})`); }
+    rotorState(i) { return this.dead[i] ? 'stop' : this.health[i] === 0 ? 'gone' : this.health[i] < this.worn ? 'chip' : 'ok'; }
+    hurt(i, h, why) { if (this.twin || h >= this.health[i]) return; this.health[i] = h; this.hurtT = this.t; this.say(`Propeller ${i + 1} ${h ? 'chipped' : 'broken off'}${why ? ': ' + why : ''}. Damage ${this.damaged} of 4`); }
     damage(n, h) { [0, 2, 1, 3].slice(0, n).forEach(i => this.hurt(i, h)); } // front pair first, as in a tree strike
-    repair() { this.health = [1, 1, 1, 1]; this.dead = [false, false, false, false]; }
+    repair() { if (this.twin) return; this.health = [1, 1, 1, 1]; this.dead = [false, false, false, false]; }
 
     /* checks before arming; each string is a reason not to fly */
     prearm() {
@@ -191,10 +198,10 @@
       if (this.rc[2] > 1050) e.push('Throttle is not down');
       if (!this.radio) e.push('No radio signal');
       if (!this.vision) e.push('No position: GPS is not working');
-      if (this.damaged) e.push(this.damaged > 1 ? `${this.damaged} rotors are damaged` : `${this.dead.some(Boolean) ? 'motor' : 'propeller'} ${1 + this.health.findIndex((h, i) => h < 1 || this.dead[i])} is damaged`); if (Math.abs(this.compass) > 20) e.push('the compass does not agree with the GPS');
-      if (this.batt.soc < 0.3) e.push('Battery below 30%');
+      if (this.damaged) e.push(this.damaged > 1 ? `${this.damaged} rotors are damaged` : `${this.dead.some(Boolean) ? 'motor' : 'propeller'} ${1 + this.health.findIndex((h, i) => h < this.worn || this.dead[i])} is damaged`); if (Math.abs(this.compass) > 20) e.push('the compass does not agree with the GPS');
+      if (this.batt.soc < 0.3) e.push(this.twin ? `Battery at ${Math.round(this.batt.soc * 100)}%, it needs 30%. Recharge it` : 'Battery below 30%');
       if (this.tilt > 15) e.push('Aircraft is not level');
-      const k = this.twr; if (k < 1.2) e.push(`Rotors can lift only ${Math.round(k * 100)}% of the weight in this air`);
+      if (this.twin) e.push(...this.twin.prearm(this)); const k = this.twr; if (k < 1.2) e.push(`Rotors can lift only ${Math.round(k * 100)}% of the weight in this air`);
       if (this.site.g && this.o.wind > 25) e.push('Wind above 25 m/s'); if (this.nav && !this.nav.ok) e.push(`GPS: ${this.nav.n} satellites, HDOP ${this.nav.hdop.toFixed(1)}. Move into the open`);
       return e;
     }
@@ -203,7 +210,7 @@
       const e = this.param.ARMING_SKIPCHK ? [] : this.prearm();
       if (e.length) { e.forEach(m => this.say('PreArm: ' + m)); return false; }
       this.armed = true; this.armT = this.t; this.done = false; this.wp = 0; this.leg = null; this.reached = []; this.int = [0, 0, 0]; this.trim = [0, 0, 0]; this.loss = this.sinkT = 0; this.home = this.est().p; this.frame = this.homeError > 30 ? [0, 0, this.ter(0, 0) + this.f.legH] : null; this.yawT = yawOf(this.q);
-      this.fs = {}; this.lost = false; this.tf = undefined; this.say('Arming motors'); return true;
+      if (this.twin) this.twin.armed(this); this.fs = {}; this.lost = false; this.tf = undefined; this.say('Arming motors'); return true;
     }
     disarm(why) { if (!this.armed) return; this.armed = false; this.cmd = [0, 0, 0, 0]; this.say('Disarming motors' + (why ? ': ' + why : '')); }
     setMode(m, why) {
@@ -230,6 +237,7 @@
         this.rud = (this.rud || 0) + dt;
         if (this.rud > 2) { this.rud = -1; if (rc[3] > 1500) this.arm(); else if (this.landed) this.disarm('rudder'); }
       } else this.rud = 0;
+      if (this.fx && this.fx.cut && this.armed) this.disarm(this.fx.cut);
       if (!this.armed) { this.cmd = [0, 0, 0, 0]; return; }
 
       // failsafes
@@ -320,14 +328,15 @@
         if (!this.landed && vzOnly === null) { this.err2 += (tp[0] - this.p[0]) ** 2 + (tp[1] - this.p[1]) ** 2; this.errN++; } // tracking error against the moving target
         // when the motors run out of lift: high up, keep the lean and trade some height for position; close to roofs and trees, ease the lean to hold height (ArduCopter eases it at any height)
         F = this.law.force(this, { E, tp, tv, ta, tz, vzOnly, yaw, tiltMax: Math.min(tiltMax, this.leanCap), blind: !this.vision || this.lost }, dt);
-        if (this.compass) { const a = this.compass * PI / 180, c = Math.cos(a), s = Math.sin(a), x = F[0], y = F[1]; F[0] = x * c - y * s; F[1] = x * s + y * c; // it leans in the wrong direction, so it circles instead of holding still
-          S.cp = !this.lost && vzOnly === null && Math.hypot(tp[0] - E.p[0], tp[1] - E.p[1]) > 5 ? (S.cp || 0) + dt : 0; if (S.cp > 1.5) { this.lost = true; this.setMode('LAND', 'compass error, coming straight down'); } }
+        const off = this.compass + (this.fx ? this.fx.mag : 0); if (off) { const a = off * PI / 180, c = Math.cos(a), s = Math.sin(a), x = F[0], y = F[1]; F[0] = x * c - y * s; F[1] = x * s + y * c; // it leans in the wrong direction, so it circles instead of holding still
+          S.cp = !this.lost && vzOnly === null && Math.hypot(tp[0] - E.p[0], tp[1] - E.p[1]) > 5 ? (S.cp || 0) + dt : 0; if (S.cp > 1.5 && Math.abs(off) > 25) { this.lost = true; this.setMode('LAND', 'compass error, coming straight down'); } }
         const need = Math.max(F[2] / (0.8 * Tmax), this.full && E.v[2] < -0.6 && (vzOnly === null || E.v[2] < vzOnly - 0.6) ? 1 : 0), low = tiltMax - (tiltMax - PI / 18) * clamp((30 - this.agl) / 12, 0, 1), want = Math.max(low, Math.min(tiltMax * 1.2, Math.acos(clamp(need, 0, 1)))); this.leanCap += (want - this.leanCap) * dt / 0.5;
       }
       if (idle) { this.cmd = this.cmd.map(() => 0.12 * maxSpeed(f, this.air, this.batt.V)); return; }
 
       // attitude -> rates -> torques
-      let e = qmul(inv(this.q), attitudeFor(F, yaw + clamp(wrap(this.yawT - yaw), -0.5, 0.5))); if (e[0] < 0) e = e.map(k => -k);
+      const X = this.fx, qe = X && (X.att[0] || X.att[1]) ? qmul(this.q, [1, X.att[0] / 2, X.att[1] / 2, 0]) : this.q; // a shifted IMU makes it believe a slightly wrong attitude
+      let e = qmul(inv(qe), attitudeFor(F, yaw + clamp(wrap(this.yawT - yaw), -0.5, 0.5))); if (e[0] < 0) e = e.map(k => -k);
       this.Fd = F; const [tx, ty, tq, T0] = this.law.torque(this, { F, e, yaw, stick: this.mode === 'STABILIZE' }, dt);
       if (f.chute && this.chuteCheck(dt, 2 * Math.acos(clamp(Math.hypot(e[0], e[3]), -1, 1)))) return;
       // mixer: roll and pitch first, then lift, then yaw
@@ -346,8 +355,8 @@
       this.sinkT = this.v[2] < -c.sink ? this.sinkT + dt : 0;
       if (err > PI / 6) { if (!this.loss) this.lossZ = z; else if (z >= this.lossZ) { this.loss = 0; return false; } this.loss += dt; } else this.loss = Math.max(0, this.loss - dt);
       if (this.loss < 1 && this.sinkT < 1) return false;
-      if (this.jam) { if (!this.jammed) { this.jammed = true; this.say('Parachute: jammed, it did not open'); } return false; }
-      this.chute = { t: this.t, open: 0, z: this.alt, after: this.t - (this.hurtT || this.t) }; this.say('Parachute: Released'); this.disarm('parachute'); return true;
+      if (this.jam || this.fx && this.fx.jam) { if (!this.jammed) { this.jammed = true; this.say('Parachute: jammed, it did not open'); } return false; }
+      this.chute = { t: this.t, open: 0, z: this.alt, after: this.t - (this.hurtT || this.t) }; this.say('Parachute: Released'); if (this.twin) this.twin.deployed(this); this.disarm('parachute'); return true;
     }
 
     /* one physics step */
@@ -364,36 +373,39 @@
       const agl = Math.max(this.agl + f.legH, f.R * 0.4), ge = Math.min(1.25, 1 / (1 - Math.pow(f.R / (4 * agl), 2)));
 
       // motors, rotors
-      const wmax = maxSpeed(f, this.air, this.batt.V), cg = f.cg || [0, 0], wet = 1 + 0.0005 * o.rain; let T = 0, tx = 0, ty = 0, tz = 0, P = f.avionics, flow = 0; const rt = this.rt; this.mach = 0;
+      const X = this.fx, av = X ? f.avionics * X.on + X.extra : f.avionics, wmax = maxSpeed(f, this.air, this.batt.V), cg = f.cg || [0, 0], wet = 1 + 0.0005 * o.rain; let T = 0, tx = 0, ty = 0, tz = 0, P = av, flow = 0, sx = 0, sy = 0; const rt = this.rt; this.mach = 0;
       for (let i = 0; i < 4; i++) {
-        const m = f.motors[i], c = this.dead[i] ? 0 : Math.min(this.cmd[i], wmax); this.mw[i] += (c - this.mw[i]) * dt / (this.dead[i] ? 0.3 : f.tau);
-        const hp = this.health[i], R = rotor(f, this.air, this.mw[i], vc), t = R.T * ge * hp; R.Q *= hp * wet; T += t; rt[i] = t; tx += (m.y - cg[1]) * t; ty -= (m.x - cg[0]) * t; tz += m.s * R.Q; this.mach = Math.max(this.mach, R.M);
-        const A = R.Q * f.kv + (this.mw[i] > 1 ? f.i0 : 0); if (!this.dead[i]) P += R.Q * this.mw[i] + A * A * f.rm; flow += Math.sqrt(this.air.rho * f.A * t / 2);
+        const m = f.motors[i], c = this.dead[i] ? 0 : Math.min(this.cmd[i], X ? maxSpeed(f, this.air, this.batt.V * X.lim[i], X.rm[i], X.cq[i], X.fr[i]) : wmax); this.mw[i] += (c - this.mw[i]) * dt / (this.dead[i] ? 0.3 : f.tau);
+        const hp = this.health[i], R = rotor(f, this.air, this.mw[i], vc), t = R.T * ge * hp; R.Q *= (X ? X.cq[i] : hp) * wet; rt[i] = t;
+        if (X && X.dir[i]) { const d = X.dir[i], q = X.hub[i], fx = d[0] * t, fy = d[1] * t, fz = d[2] * t, rx = q[0] - cg[0], ry = q[1] - cg[1]; T += fz; sx += fx; sy += fy; tx += ry * fz - q[2] * fy; ty += q[2] * fx - rx * fz; tz += rx * fy - ry * fx + m.s * R.Q; } // a bent arm points its thrust sideways
+        else { T += t; tx += (m.y - cg[1]) * t; ty -= (m.x - cg[0]) * t; tz += m.s * R.Q; } this.mach = Math.max(this.mach, R.M);
+        const A = R.Q * f.kv + (this.mw[i] > 1 ? f.i0 * (X ? X.fr[i] : 1) : 0); this.amps[i] = this.dead[i] ? 0 : A; if (!this.dead[i]) P += R.Q * this.mw[i] + A * A * f.rm * (X ? X.rm[i] : 1); flow += Math.sqrt(this.air.rho * f.A * t / 2);
       }
-      P = f.avionics + (P - f.avionics) * (f.loss || 1); this.thrust = T; this.power = P;
+      P = av + (P - av) * (f.loss || 1); this.thrust = T; this.power = P;
       // forces: weight, thrust, body drag, momentum drag of air drawn through the rotors (0.15 of ideal, typical for open rotors)
       const sp = Math.hypot(...rel), kd = 0.5 * this.air.rho * f.cda * sp, F = [0, 0, -f.mass * g];
-      const FT = this.FT, FD = this.FD, M = [tx, ty, tz]; for (let i = 0; i < 3; i++) { FT[i] = up[i] * T; FD[i] = -kd * rel[i] - 0.15 * flow * (rel[i] - vc * up[i]); F[i] += FT[i] + FD[i]; } this.M[0] = tx; this.M[1] = ty; this.M[2] = tz; // from the rotors alone
+      const FT = this.FT, FD = this.FD, M = [tx, ty, tz]; const side = sx || sy ? rot(this.q, [sx, sy, 0]) : null; for (let i = 0; i < 3; i++) { FT[i] = up[i] * T + (side ? side[i] : 0); FD[i] = -kd * rel[i] - 0.15 * flow * (rel[i] - vc * up[i]); F[i] += FT[i] + FD[i]; } this.M[0] = tx; this.M[1] = ty; this.M[2] = tz; // from the rotors alone
       if (this.chute) { // canopy fills in about a second and pulls on a short harness above the body
         const C = f.chute, c = this.chute; c.open = clamp((this.t - c.t - 0.25) / C.inflate, 0, 1); const A = PI / 4 * C.dia * C.dia * c.open * c.open, k = 0.5 * this.air.rho * C.cd * A * sp, q = rel.map(e => -k * e), b = rot(inv(this.q), q), mb = cross([0, 0, 0.18], b);
         for (let i = 0; i < 3; i++) { F[i] += q[i]; M[i] += mb[i] - 0.02 * c.open * this.w[i]; }
       }
       if (this.site.obstacle && this.n % 10 === 0 && !this.landed) for (let i = 0; i < 4; i++) { // rotors touching trees or walls
         const a = rot(this.q, [f.motors[i].x, f.motors[i].y, 0.05]), hit = this.site.obstacle(p[0] + a[0], p[1] + a[1], p[2] + a[2], f.R * 0.9); if (!hit) continue;
-        if (this.mw[i] > 40) { if (hit !== 'branches' || Math.hypot(...v) > 2.5) this.hurt(i, 0, 'hit ' + (hit === 'building' ? 'a building' : hit === 'trunk' ? 'a tree trunk' : 'branches at speed')); else if (this.t - (this.brush || -9) > 0.6) { this.brush = this.t; this.hurt(i, this.health[i] < 1 ? 0 : 0.7, 'brushed a tree'); } }
+        if (this.twin) this.twin.strike(this, i, hit, a); else if (this.mw[i] > 40) { if (hit !== 'branches' || Math.hypot(...v) > 2.5) this.hurt(i, 0, 'hit ' + (hit === 'building' ? 'a building' : hit === 'trunk' ? 'a tree trunk' : 'branches at speed')); else if (this.t - (this.brush || -9) > 0.6) { this.brush = this.t; this.hurt(i, this.health[i] < 1 ? 0 : 0.7, 'brushed a tree'); } }
         const k = hit === 'branches' ? 0.12 : 0.5; for (let j = 0; j < 3; j++) v[j] *= 1 - k; if (hit !== 'branches') this.struck = 1;
       }
 
       // ground contact at the feet and rotor hubs
       this.contact = 0;
       if (o.ground && this.agl < f.arm + 0.6) {
-        const k = f.mass * 400, c = 1.1 * Math.sqrt(k * f.mass);
+        const k = f.mass * 400, c = 1.1 * Math.sqrt(k * f.mass); this.jolt = 0;
+        if (this.twin && this.n % 5 === 0 && !this.landed) this.twin.tips(this);
         for (let i = 0; i < 8; i++) {
-          const m = f.motors[i % 4], b = i < 4 ? [Math.sign(m.x) * f.legR, Math.sign(m.y) * f.legR, -f.legH] : [m.x, m.y, 0.08], a = rot(this.q, b), x = p[0] + a[0], y = p[1] + a[1], d = this.ter(x, y) - p[2] - a[2];
-          if (d <= 0) continue; if (i < 4) this.contact++;
-          const s = rot(this.q, cross(this.w, b)), vx = v[0] + s[0], vy = v[1] + s[1], vz = v[2] + s[2];
+          const m = f.motors[i % 4], b = i < 4 ? [Math.sign(m.x) * f.legR, Math.sign(m.y) * f.legR, -f.legH * (X ? X.leg[i] : 1)] : X ? [m.x * X.reach[i - 4], m.y * X.reach[i - 4], 0.08] : [m.x, m.y, 0.08], a = rot(this.q, b), x = p[0] + a[0], y = p[1] + a[1], d = this.ter(x, y) - p[2] - a[2];
+          if (d <= 0) { if (this.touch[i] && d < -0.02) this.touch[i] = 0; continue; } if (i < 4) this.contact++;
+          const s = rot(this.q, cross(this.w, b)), vx = v[0] + s[0], vy = v[1] + s[1], vz = v[2] + s[2]; if (this.twin && !this.touch[i]) { this.touch[i] = 1; if (this.t > 0.5) this.twin.ground(this, i, b, [vx, vy, vz], x, y); }
           if (!this.crashed && !(this.landed && this.t < 0.5) && (vz < (this.chute && this.chute.open > 0.9 ? -6.5 : -2.5) || i > 3 && !this.chute && this.mw.some(q => q > 5))) { this.crashed = true; this.say(i > 3 ? 'Crash: rotor hit the ground' : `Crash: hit the ground at ${(-vz).toFixed(1)} m/s`); this.disarm('crash'); this.hit = -vz; }
-          const N = Math.max(0, k * d - c * vz), vt = Math.hypot(vx, vy), fr = Math.min(0.7 * N, c * vt) / (vt + 1e-6), q = [-fr * vx, -fr * vy, N];
+          const N = Math.max(0, k * d - c * vz), vt = Math.hypot(vx, vy), fr = Math.min((this.twin ? this.twin.mu : 0.7) * N, c * vt) / (vt + 1e-6), q = [-fr * vx, -fr * vy, N]; this.jolt += N;
           for (let j = 0; j < 3; j++) F[j] += q[j]; const mb = cross(b, rot(inv(this.q), q)); for (let j = 0; j < 3; j++) M[j] += mb[j];
         }
       }
@@ -409,22 +421,29 @@
       const an = Math.hypot(...w) * dt; if (an > 1e-9) { const s = Math.sin(an / 2) / an * dt; this.q = qmul(this.q, [Math.cos(an / 2), w[0] * s, w[1] * s, w[2] * s]); const n = Math.hypot(...this.q); this.q = this.q.map(k => k / n); }
 
       // battery: resistance rises and capacity falls when cold
+      if (this.twin) this.twin.power(this, dt, P); else {
       const B = this.batt, C = B.T - 273.15, cold = Math.max(0, 20 - C); B.I = P / Math.max(1, B.V);
       B.V = Math.max(f.cells * 2.5, f.cells * cellVolts(B.soc) - B.I * f.rint * (1 + 0.04 * cold)); B.wh += P * dt / 3600;
       B.soc = Math.max(0, B.soc - B.I * dt / 3600 / (f.ah * clamp(1 - 0.008 * cold, 0.35, 1)));
-      if (!f.heater) B.T += (B.I * B.I * f.rint * (1 + 0.04 * cold) - 0.15 * (B.T - this.air.T)) / 350 * dt;
+      if (!f.heater) B.T += (B.I * B.I * f.rint * (1 + 0.04 * cold) - 0.15 * (B.T - this.air.T)) / 350 * dt; }
 
       // navigation error: GPS wanders within about a metre
       const vh = Math.hypot(v[0], v[1]); if (this.armed) this.dist += vh * dt;
       { const k = dt / 30; for (let i = 0; i < 2; i++) this.bias[i] += -this.bias[i] * k + 0.6 * Math.sqrt(2 * k) * (r() * 2 - 1); }
 
       this.maxAlt = Math.max(this.maxAlt, this.alt); if (!this.landed) this.maxTilt = Math.max(this.maxTilt, this.tilt); this.maxMach = Math.max(this.maxMach, this.mach);
-      if (this.n % 50 === 0) { this.log.push({ t: this.t, x: p[0], y: p[1], alt: this.alt, v: vh, soc: B.soc, P, mode: this.mode, tilt: this.tilt }); if (this.log.length > 9000) this.log.shift(); }
-      this.n++; this.t = this.n * dt;
+      if (this.n % 50 === 0) { this.log.push({ t: this.t, x: p[0], y: p[1], alt: this.alt, v: vh, soc: this.batt.soc, P, mode: this.mode, tilt: this.tilt }); if (this.log.length > 9000) this.log.shift(); }
+      this.n++; this.t = this.n * dt; if (this.twin) this.twin.tick(this, dt);
     }
+    /* ---------- saving a flight ---------- */
+    // everything needed to go on from here as if nothing had happened: motion, motors, controller memory, estimator, weather and random numbers
+    save() { const o = {}; for (const k of Object.keys(this)) if (!SKIP.has(k)) o[k] = this[k]; o.log = this.log.slice(-600); o.msgs = this.msgs.slice(-120); o.tfSame = !!this.leg && this.tfLeg === this.leg; return { v: 1, state: freeze(o), rand: this.rand.get(), law: freeze(this.law.get()), nav: this.nav ? this.nav.get() : null, mass: this.f.mass }; }
+    static load(d, twin) { const st = thaw(d.state), s = new Sim(st.o); Object.assign(s, st); s.f.mass = d.mass; const id = st.o.control; s.law = Controllers.make(id, s.f, s.site.g); s.law.set(thaw(d.law)); if (s.nav && d.nav) s.nav.set(d.nav); s.rand.set(d.rand); s.tfLeg = st.tfSame ? s.leg : null; delete s.tfSame; s.air = airAt(s.site, s.o.hour, Math.max(0, s.alt)); if (twin) twin.attach(s, true); return s; }
+    // stand it level at a place, switched off. Nothing about its condition changes
+    place(x, y, yaw = 0) { this.disarm('moved'); this.p = [x, y, Math.max(this.ter(x, y), this.site.roof && this.onRoof ? this.site.roof(x, y) : -1e9) + this.f.legH * (this.fx ? Math.max(...this.fx.leg) : 1)]; this.v = [0, 0, 0]; this.w = [0, 0, 0]; this.q = [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)]; this.mw = [0, 0, 0, 0]; this.cmd = [0, 0, 0, 0]; this.rt = [0, 0, 0, 0]; this.amps = [0, 0, 0, 0]; this.crashed = this.done = false; this.landed = true; this.chute = null; this.jammed = false; this.loss = this.sinkT = 0; this.hit = 0; this.struck = 0; this.touch = [1, 1, 1, 1, 0, 0, 0, 0]; this.mission = []; this.wp = 0; this.leg = this.hold = this.goal = null; this.home = null; this.fs = {}; this.lost = false; this.mode = 'STABILIZE'; this.bias = [0, 0, 0]; this.log = []; this.setControl(this.o.control); if (this.nav) { this.nav.p = this.p.slice(); this.nav.v = [0, 0, 0]; this.nav.vp = [0, 0, 0]; this.nav.gps = this.p.slice(0, 2); } return this; }
     run(s) { const n = Math.round(s / this.dt); for (let i = 0; i < n; i++) this.step(); return this; }
     until(fn, limit) { const n = Math.round(limit / this.dt); for (let i = 0; i < n; i++) { this.step(); if (i % 10 === 0 && fn(this)) return true; } return false; }
   }
 
-  return { topOver, Sim, SITES, AIRFRAMES, Campus, Controllers, TREES, checkRoute, treesNear, PARAMS, SQUARE, CROSSING, RETURNING, SOUTH, sceeRoute, fenceFor, homeAlt, returnAlt, airAt, rotor, maxSpeed, thrustToWeight, cellVolts, rot, clamp, pilot, hashSeed: n => rng(n)() };
+  return { topOver, Sim, SITES, AIRFRAMES, Campus, Controllers, TREES, checkRoute, treesNear, PARAMS, SQUARE, CROSSING, RETURNING, SOUTH, sceeRoute, fenceFor, homeAlt, returnAlt, airAt, rotor, maxSpeed, thrustToWeight, cellVolts, rot, clamp, pilot, freeze, thaw, hashSeed: n => rng(n)() };
 });

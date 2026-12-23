@@ -33,6 +33,7 @@
   function cascade(f, g, D, I) {
     const kp = f.kPos * (D ? 1.2 : 1), kv = f.kVel * (D ? 1.35 : 1), ka = f.kAtt * (D ? 1.3 : 1), kr = f.kRate * (D ? 1.35 : 1), kz = D ? 3.2 : 2.5, dv = D ? 0.22 : 0, dr = D ? 0.4 : 0; let v0 = null, w0 = null; const av = [0, 0, 0], aw = [0, 0];
     return {
+      get: () => ({ v0, w0, av: av.slice(), aw: aw.slice() }), set(o) { v0 = o.v0; w0 = o.w0; o.av.forEach((v, i) => { av[i] = v; }); o.aw.forEach((v, i) => { aw[i] = v; }); }, // everything it remembers, for saving a flight
       gains: { kp, kv, ka, kr, kz, dv, dr, i: I },
       force(s, c, dt) {
         const { E, tp, tv, ta, tiltMax } = c, S = s.int, a = [0, 0, 0], lim = g * Math.tan(tiltMax); if (D) { if (v0) for (let i = 0; i < 3; i++) av[i] += ((E.v[i] - v0[i]) / dt - av[i]) * dt * 5; v0 = E.v.slice(); }
@@ -73,6 +74,7 @@
       if (l && l.d && l.L > 0.01 && Math.abs(l.a[0] + l.d[0] * l.s - tp[0]) + Math.abs(l.a[1] + l.d[1] * l.s - tp[1]) < 1e-6) { const acc = g * tan * 0.35; let q = l.s, v = l.v; for (let k = 0; k < N; k++) { v = Math.min(v + acc * H, f.vmax, Math.sqrt(2 * acc * Math.max(0, l.L - q))); q = Math.min(l.L, q + v * H); rx[k][0] = l.a[0] + l.d[0] * q; ry[k][0] = l.a[1] + l.d[1] * q; rx[k][1] = l.d[0] * v; ry[k][1] = l.d[1] * v; } return; }
       for (let k = 0; k < N; k++) { const t = (k + 1) * H; rx[k][0] = tp[0] + tv[0] * t; ry[k][0] = tp[1] + tv[1] * t; rx[k][1] = tv[0]; ry[k][1] = tv[1]; } }
     return {
+      get: () => ({ ox: { ...ox }, oy: { ...oy }, oz: { ...oz }, oa: oa.map(o => ({ ...o })), u: u.slice(), act: act.slice(), al: al.slice(), next, uy }), set(o) { Object.assign(ox, o.ox); Object.assign(oy, o.oy); Object.assign(oz, o.oz); o.oa.forEach((v, i) => Object.assign(oa[i], v)); [[u, o.u], [act, o.act], [al, o.al]].forEach(([a, b]) => b.forEach((v, i) => { a[i] = v; })); next = o.next; uy = o.uy; },
       horizons: { X, Z, T, Y }, push: () => [ox.d, oy.d, oz.d],
       force(s, c, dt) {
         const { E } = c, tan = Math.tan(c.tiltMax), q = s.q, uz = 1 - 2 * (q[1] * q[1] + q[2] * q[2]), ax = g * 2 * (q[1] * q[3] + q[0] * q[2]) / Math.max(0.5, uz), ay = g * 2 * (q[2] * q[3] - q[0] * q[1]) / Math.max(0.5, uz), hold = s.landed || c.blind;
@@ -90,6 +92,6 @@
   }
 
   const LAWS = { p: (f, g) => cascade(f, g, false, false), pd: (f, g) => cascade(f, g, true, false), pid: (f, g) => cascade(f, g, true, true), mpc };
-  function make(id, f, g) { const k = LAWS[id] ? id : 'pid', law = LAWS[k](f, g); law.id = k; return law; }
-  return { LIST, make, lqr, horizon, inverse };
+  function make(id, f, g) { if (!LAWS[id] && API.more && API.more.has(id)) return API.more.make(id, f, g); /* only while the compare mode has them loaded */ const k = LAWS[id] ? id : 'pid', law = LAWS[k](f, g); law.id = k; return law; }
+  const API = { LIST, make, lqr, horizon, inverse, more: null }; return API;
 });

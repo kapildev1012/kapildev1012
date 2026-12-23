@@ -5,7 +5,7 @@
 <title>IIT Kamand drone simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Click anywhere on the IIT Mandi campus at Kamand and the drone flies there. Results show inputs, outputs, states, forces and rotor thrusts in MATLAB style.">
-<meta name="claude:search" content="A quadcopter flight simulator in JavaScript on the real IIT Mandi North and South Campus at Kamand. Click anywhere and the 1.5 kg F450 drone flies there. Tabs: Map, Drone, World, Results. Four flight controllers: P, PD, PID and MPC. Weather, wind, damage to any rotor, radio, GPS, compass, battery and parachute failures, and trip video recording. Results in MATLAB style: state-space matrices A, B, C, D, step responses of roll, pitch, yaw and height, rise time and overshoot tables, path tracking, all twelve states, inputs, outputs, forces, rotation rates and the thrust of each rotor, with a MATLAB script and CSV download. Also: drone simulator, control systems, LQR, state-space model.">
+<meta name="claude:search" content="A quadcopter flight simulator in JavaScript on the real IIT Mandi North and South Campus at Kamand. Click anywhere and the 1.5 kg F450 drone flies there. Tabs: Map, Drone, World, Health, Results. The drone is one lasting digital twin: crashes, battery wear, motor heat, part health, repairs and flight history stay until each part is repaired. Health tab: component health, thermal monitor, battery management, structural damage, flight history, crash investigation with slow-motion replay, maintenance workshop, black box, saved state. Four flight controllers: P, PD, PID and MPC. Weather, wind, damage to any rotor, radio, GPS, compass, battery and parachute failures, and trip video recording. Results in MATLAB style: state-space matrices A, B, C, D, step responses of roll, pitch, yaw and height, rise time and overshoot tables, path tracking, all twelve states, inputs, outputs, forces, rotation rates and the thrust of each rotor, with a MATLAB script and CSV download. Also: drone simulator, control systems, LQR, state-space model.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600&display=swap">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M8 8l16 16M24 8L8 24%27 stroke=%27%230072BD%27 stroke-width=%273%27/%3E%3Cg fill=%27none%27 stroke=%27%23D95319%27 stroke-width=%272.4%27%3E%3Ccircle cx=%277%27 cy=%277%27 r=%275%27/%3E%3Ccircle cx=%2725%27 cy=%277%27 r=%275%27/%3E%3Ccircle cx=%277%27 cy=%2725%27 r=%275%27/%3E%3Ccircle cx=%2725%27 cy=%2725%27 r=%275%27/%3E%3C/g%3E%3C/svg%3E">
@@ -16,7 +16,7 @@
     <canvas id="gl"></canvas>
     <div id="top">
       <div id="head"><h1>IIT Kamand drone simulator</h1>
-        <div id="go" class="glass" role="status"><b id="gon">Ready to fly</b><p id="gow">Click anywhere and the drone flies there</p><div class="bar" hidden><i id="gob"></i></div><div class="acts" id="gor" hidden><button id="gostop">Stop</button><button id="goland">Land</button><button id="gohome">Home</button><button id="goinfo" hidden>About it</button></div></div></div>
+        <div id="go" class="glass" role="status"><b id="gon">Ready to fly</b><p id="gow">Click anywhere and the drone flies there</p><div class="bar" hidden><i id="gob"></i></div><div class="acts" id="gor" hidden><button id="gostop">Stop</button><button id="goland">Land</button><button id="gohome">Home</button><button id="goinfo" hidden>About it</button></div><div class="acts" id="gox" hidden><button id="goup">Stand it up</button><button id="gorep">What happened</button></div></div></div>
       <div id="tools"><div id="cams" class="glass seg" role="group" aria-label="Camera"></div><button id="film" class="glass" aria-pressed="false"><i></i><span>Record</span></button><button id="wide" class="glass">Hide panel</button></div>
     </div>
     <p id="toast" class="glass" role="log" hidden></p>
@@ -25,6 +25,9 @@
     <div id="tip" class="glass" hidden></div>
     <div id="stats" class="glass" hidden></div>
     <div id="card" role="dialog" aria-labelledby="cardt" hidden><header><h3 id="cardt"></h3><button id="cardx">Close</button></header><div id="cardb"></div></div>
+    <div id="shut" role="dialog" aria-labelledby="shutt" hidden><div><h2 id="shutt"></h2><div id="shutb"></div><div class="acts" id="shuta"></div></div></div>
+    <div id="reel" class="glass" hidden><div class="rrow"><button id="rlplay">Play</button><button id="rlback" aria-label="One frame back">−1</button><button id="rlfwd" aria-label="One frame on">+1</button><div id="rlspeed" class="seg" role="group" aria-label="Replay speed"></div><button id="rlend">Close replay</button></div><input type="range" id="rlt" min="0" max="1000" value="0" aria-label="Time in the replay"><p id="rlinfo"></p></div>
+    <div id="lenscrack" hidden aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M62 0L55 22L61 38L48 47L52 66L41 100M48 47L22 40L0 46M52 66L74 72L100 63M55 22L80 14L100 20" fill="none" stroke="rgba(255,255,255,.75)" stroke-width=".35"/><path d="M61 38L78 44L88 60M48 47L36 62L30 86" fill="none" stroke="rgba(255,255,255,.5)" stroke-width=".22"/></svg></div>
     <div id="wait"><h2>Building the campus</h2><p id="waitp">Loading the pictures and the 3D engine.</p></div>
   </section>
 
@@ -38,7 +41,7 @@
     </div>
 
     <div class="page" data-page="drone">
-      <section><h2>Fly</h2><div class="two"><button id="btake" class="go">Take off</button><button id="bland">Land</button><button id="brtl">Return home</button><button id="breset">Reset to pad</button></div>
+      <section><h2>Fly</h2><div class="two"><button id="btake" class="go">Take off</button><button id="bland">Land</button><button id="brtl">Return home</button><button id="breset">Carry to pad</button></div>
         <label for="agl">Height above the ground and roofs <output id="aglo"></output></label><input type="range" id="agl" min="5" max="60" step="1">
         <p class="lab">When it arrives</p><div id="arrive" class="seg" role="group" aria-label="When it arrives"></div>
         <p class="lab">Speed of time</p><div class="pair"><div id="speed" class="seg" role="group" aria-label="Speed of time"></div><button id="bpause">Pause</button></div></section>
@@ -47,11 +50,11 @@
       <details><summary>Camera and photos</summary><div class="body"><div class="two"><button id="gphoto">Take a photo</button><button id="gautop" aria-pressed="false">Every 4 s</button></div><label for="tilt">Drone camera points <output id="tilto">12° down</output></label><input type="range" id="tilt" min="0" max="85" step="1" value="12"><p id="shotn" class="note"></p><div id="shots"></div></div></details>
       <details><summary>Aircraft and load</summary><div class="body"><div id="crafts" class="seg" role="group" aria-label="Aircraft"></div><p class="note" id="cnote"></p><label for="pay">Extra load <output id="payo"></output></label><input type="range" id="pay" min="0" max="1500" step="50"><label class="chk"><input type="checkbox" id="sens" checked>Real sensor errors (GPS, compass, barometer)</label></div></details>
       <details id="dmg"><summary>Damage and failures</summary><div class="body">
-        <p class="note">Pick what goes wrong, then tap a rotor. It works on the ground and in the air.</p>
+        <p class="note">Pick what goes wrong, then tap a rotor. The damage stays until you repair it, even after you close the page. Tap a damaged rotor on the ground to fit a new part.</p>
         <div id="chip" class="seg" role="group" aria-label="What goes wrong"></div>
         <div id="quad" role="group" aria-label="Rotors, seen from above"></div>
-        <label for="loss">Lift lost on a chipped propeller <output id="losso"></output></label><input type="range" id="loss" min="10" max="60" step="5">
-        <div class="two"><button id="hitall">Damage all four</button><button id="repair" class="go">Repair everything</button></div>
+        <label for="loss">Lift lost at the next chip <output id="losso"></output></label><input type="range" id="loss" min="10" max="60" step="5">
+        <div class="two"><button id="hitall">Damage all four</button><button id="repair" class="go">Repair rotors</button></div>
         <p class="lab" style="margin-top:8px">When a rotor is damaged but can still fly</p><div id="react" class="seg" role="group" aria-label="When a rotor is damaged"></div>
         <p class="lab" style="margin-top:8px">Other failures</p><div class="two" id="faults"></div>
         <label class="chk"><input type="checkbox" id="skip">Let it take off even when damaged</label>
@@ -72,6 +75,11 @@
         <p>The aircraft follows the <a href="https://github.com/Abhishek1010006/Quadcopter-Build-Using-Pixhwak6C">Pixhawk 6C build guide</a>. Wind, rain and fog are typical values, not measurements. Don’t plan a real flight from this page.</p></div></details>
     </div>
 
+    <div class="page" data-page="health">
+      <div id="hbar"><label for="hsec" class="sr">Section</label><select id="hsec"></select><nav id="hnav" aria-label="Health sections"></nav></div>
+      <div id="hbody"></div>
+    </div>
+
     <div class="page" data-page="results">
       <div id="rbar"><div id="rtabs" class="seg" role="group" aria-label="Results"></div><button id="rfull">Hide 3D view</button></div>
       <div id="rbody"></div>
@@ -82,6 +90,14 @@
 <script src="controllers.js"></script>
 <script src="sensors.js"></script>
 <script src="sim.js"></script>
+<script src="twin/params.js"></script>
+<script src="twin/env.js"></script>
+<script src="twin/battery.js"></script>
+<script src="twin/thermal.js"></script>
+<script src="twin/blackbox.js"></script>
+<script src="twin/twin.js"></script>
+<script src="twin/keeper.js"></script>
+<script src="twin/store.js"></script>
 <script src="signs.js"></script>
 <script src="game/nav.js"></script>
 <script src="game/weather.js"></script>
@@ -92,7 +108,9 @@
 <script src="lab.js"></script>
 <script src="plot.js"></script>
 <script src="app.js"></script>
+<script src="keep.js"></script>
 <script src="results-tab.js"></script>
+<script src="health-tab.js"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
 <script type="module">
 const p = document.getElementById('waitp'), PHOTOS = { trees: 'webp', grass: 'jpg', forest: 'jpg', rock: 'jpg', sandstone: 'jpg', slate: 'jpg', plaster: 'jpg', roof: 'jpg', pavers: 'jpg', asphalt: 'jpg' }, MB = 1048576;

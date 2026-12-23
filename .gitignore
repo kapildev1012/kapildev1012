@@ -1,0 +1,6 @@
+node_modules/
+data/
+.DS_Store
+results.json
+twin-results.json
+bench-results.json
