@@ -1,0 +1,11 @@
+# Render settings. The page is a free static site: no server and no database there, so each visitor's drone is saved in their own browser.
+services:
+  - type: web
+    name: kamand-drone
+    runtime: static
+    branch: drone-simulator
+    buildCommand: sh docs/site.sh
+    staticPublishPath: ./site
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
