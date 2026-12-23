@@ -1,6 +1,6 @@
-# Drone 1: IIT Kamand drone simulator
+# Drone 2: IIT Kamand drone simulator
 
-This is the **original**, kept as it is. New and advanced work goes into **Drone 2** (branch `drone-2`). The two have separate code, saved drones and ports, set in `project.js`.
+This is the copy for **advanced work**. It started as an exact copy of **Drone 1** (branch `drone-simulator`), which stays as the original. The two have separate code, saved drones and ports, set in `project.js`.
 
 A 1.5 kg F450 quadcopter flying over the real IIT Mandi campus at Kamand. It is **one drone that lasts**: crashes, worn bearings, a tired battery, hot motors, repairs and flight history stay with it until you repair or replace that part, even after you close the page or restart the computer.
 
@@ -10,11 +10,11 @@ You need [Node](https://nodejs.org) 22.13 or newer. There is nothing to install 
 
 - **Mac:** double-click `start.command`. If macOS blocks it, right-click it and choose Open.
 - **Windows:** double-click `start.bat`.
-- **Terminal:** `node server/server.js --open`, then http://127.0.0.1:8124/
+- **Terminal:** `node server/server.js --open`, then http://127.0.0.1:8125/
 
 | Option | What it does |
 |---|---|
-| `--port 8124` | Another port |
+| `--port 8125` | Another port |
 | `--data folder` | Another place for the database. The default is `data/` |
 | `--open` | Opens the page in your browser |
 | `--hardware` | Lets a real drone's sensors send readings in. Read only |
@@ -66,7 +66,7 @@ npm run docs      # rewrites PARAMETERS.md and VALIDATION.md from the code and t
 With `--hardware`, a bridge on the same computer may `POST /api/hardware` with the key from `data/hardware.key`:
 
 ```
-curl -X POST http://127.0.0.1:8124/api/hardware -H "content-type: application/json" \
+curl -X POST http://127.0.0.1:8125/api/hardware -H "content-type: application/json" \
      -H "x-key: $(cat data/hardware.key)" -d '{"parts":{"MOTOR_1":41.5},"nodes":{"ESC1":39.2},"volt":11.9,"amp":17.8}'
 ```
 

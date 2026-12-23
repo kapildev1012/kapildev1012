@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Drone 1 | IIT Kamand drone simulator</title>
+<title>Drone 2 | IIT Kamand drone simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Click anywhere on the IIT Mandi campus at Kamand and the drone flies there. Results show inputs, outputs, states, forces and rotor thrusts in MATLAB style.">
 <meta name="claude:search" content="A quadcopter flight simulator in JavaScript on the real IIT Mandi North and South Campus at Kamand. Click anywhere and the 1.5 kg F450 drone flies there. Tabs: Map, Drone, World, Health, Results. The drone is one lasting digital twin: crashes, battery wear, motor heat, part health, repairs and flight history stay until each part is repaired. Health tab: component health, thermal monitor, battery management, structural damage, flight history, crash investigation with slow-motion replay, maintenance workshop, black box, saved state. Four flight controllers: P, PD, PID and MPC. Weather, wind, damage to any rotor, radio, GPS, compass, battery and parachute failures, and trip video recording. Results in MATLAB style: state-space matrices A, B, C, D, step responses of roll, pitch, yaw and height, rise time and overshoot tables, path tracking, all twelve states, inputs, outputs, forces, rotation rates and the thrust of each rotor, with a MATLAB script and CSV download. Also: drone simulator, control systems, LQR, state-space model.">
@@ -15,7 +15,7 @@
   <section id="view" aria-label="3D view of the campus">
     <canvas id="gl"></canvas>
     <div id="top">
-      <div id="head"><h1>Drone 1, IIT Kamand</h1>
+      <div id="head"><h1>Drone 2, IIT Kamand</h1>
         <div id="go" class="glass" role="status"><b id="gon">Ready to fly</b><p id="gow">Click anywhere and the drone flies there</p><div class="bar" hidden><i id="gob"></i></div><div class="acts" id="gor" hidden><button id="gostop">Stop</button><button id="goland">Land</button><button id="gohome">Home</button><button id="goinfo" hidden>About it</button></div><div class="acts" id="gox" hidden><button id="goup">Stand it up</button><button id="gorep">What happened</button></div></div></div>
       <div id="tools"><div id="cams" class="glass seg" role="group" aria-label="Camera"></div><button id="film" class="glass" aria-pressed="false"><i></i><span>Record</span></button><button id="wide" class="glass">Hide panel</button></div>
     </div>
