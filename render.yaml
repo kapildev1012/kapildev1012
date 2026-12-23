@@ -1,4 +1,4 @@
-# Render settings. The page is a free static site: no server and no database there, so each visitor's drone is saved in their own browser.
+# Drone 1 (the original). Render settings. The page is a free static site: no server and no database there, so each visitor's drone is saved in their own browser.
 services:
   - type: web
     name: kamand-drone

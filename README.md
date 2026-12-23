@@ -1,4 +1,6 @@
-# IIT Kamand drone simulator
+# Drone 1: IIT Kamand drone simulator
+
+This is the **original**, kept as it is. New and advanced work goes into **Drone 2** (branch `drone-2`). The two have separate code, saved drones and ports, set in `project.js`.
 
 A 1.5 kg F450 quadcopter flying over the real IIT Mandi campus at Kamand. It is **one drone that lasts**: crashes, worn bearings, a tired battery, hot motors, repairs and flight history stay with it until you repair or replace that part, even after you close the page or restart the computer.
 

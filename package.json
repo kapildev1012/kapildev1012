@@ -1,8 +1,8 @@
 {
-  "name": "kamand-drone",
+  "name": "drone-1",
   "version": "2.0.0",
   "private": true,
-  "description": "IIT Kamand drone simulator: one lasting drone, its physics, and the server and database that remember it",
+  "description": "Drone 1 (the original). IIT Kamand drone simulator: one lasting drone, its physics, and the server and database that remember it",
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node server/server.js --open",
