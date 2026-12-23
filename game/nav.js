@@ -1,0 +1,33 @@
+/* The campus by name and coordinate: GPS, places, buildings and what is known about them.
+   Works in the browser (window.CampusNav) and in Node. Positions are n, e in metres (see campus.js); heights are metres above the Village Square. */
+(function (root, make) { const node = typeof module === 'object' && module.exports, N = make(node ? require('../campus.js') : root.Campus); if (node) module.exports = N; else root.CampusNav = N; })(typeof self !== 'undefined' ? self : this, function (C) {
+  const LAT0 = 31.7806, LON0 = 76.9940, MLAT = 110950, MLON = 94640, clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const gps = (n, e) => [LAT0 + n / MLAT, LON0 + e / MLON], fromGps = (lat, lon) => [(lat - LAT0) * MLAT, (lon - LON0) * MLON], amsl = z => 1000 + C.Z0 + z;
+  const roofAt = C.roofAt;
+
+  /* ---------- what is underfoot: ground, a bridge deck, or a roof you are already on ---------- */
+  const decks = C.roadLines.map((L, i) => [L, C.ROADS[i]]).filter(([, r]) => r[0] === 'bridge').map(([L, r]) => ({ L, half: r[1] / 2 + 0.1, n: L[L.length >> 1][0], e: L[L.length >> 1][1], r: Math.hypot(L[0][0] - L[L.length - 1][0], L[0][1] - L[L.length - 1][1]) / 2 + 12 }));
+  function deckAt(n, e, m = 0) { for (const d of decks) { if (Math.hypot(n - d.n, e - d.e) > d.r) continue; for (let i = 1; i < d.L.length; i++) { const a = d.L[i - 1], b = d.L[i], x = b[0] - a[0], y = b[1] - a[1], q = x * x + y * y, t = ((n - a[0]) * x + (e - a[1]) * y) / q, lo = i === 1 ? -0.4 : -0.05, hi = i === d.L.length - 1 ? 1.4 : 1.05; if (t < lo || t > hi) continue; if (Math.abs((n - a[0]) * y - (e - a[1]) * x) / Math.sqrt(q) < d.half + m) return a[2] + (b[2] - a[2]) * clamp(t, 0, 1) - C.Z0 + 0.06; } } return null; }
+  // the ground, or a bridge deck
+  const stand = (n, e) => Math.max(C.ground(n, e), deckAt(n, e) ?? -1e9);
+  // water over the bed: { depth, uhl } or null. Nothing on a bridge
+  function water(n, e, z) { const r = C.nearRiver(n, e, 16); if (!r) return null; const top = r.z - C.Z0 - 0.05, g = C.ground(n, e); if (top <= g || z > top + 0.8 && deckAt(n, e) !== null) return null; return { depth: top - g, top, uhl: r.li === 1 }; }
+
+  /* ---------- places by name ---------- */
+  // how sure each fact is: position and shape, name, height
+  const KNOWN = /^(A\d|B\d|C1|D1|Cedar|Pine|Oak|Auditorium|C\. V\.|Health|Sports|Badminton|Mechanical|Director|Medical|Chandra|Campus School)/;
+  const byGroup = new Map(); C.BUILDINGS.forEach((b, i) => { b.i = i; const k = b.group === undefined ? 'b' + i : b.group; (byGroup.get(k) || byGroup.set(k, []).get(k)).push(b); });
+  function facts(b) { const parts = byGroup.get(b.group === undefined ? 'b' + b.i : b.group) || [b], traced = !!b.slab || String(b.group || '')[0] === 'h' || KNOWN.test(b.name), named = KNOWN.test(b.name); let area = 0; for (const p of parts) area += Math.abs(p.ring.reduce((a, q, i) => { const r = p.ring[(i + 1) % p.ring.length]; return a + q[1] * r[0] - r[1] * q[0]; }, 0)) / 2; return { name: b.name, storeys: Math.max(...parts.map(p => p.st || Math.round((p.h - 0.4) / C.F))), area: Math.round(area), shape: traced ? ['High', 'traced from the satellite picture, within about 1 m'] : ['Medium', 'open footprint, 3 to 12 m off'], label: named ? ['High', 'named on the open map or the IIT Mandi site'] : b.look === 'village' ? ['None', 'a village house'] : ['Low', 'no open map names it, so its use is a guess'], height: ['Low', 'storeys estimated: a picture from above does not show them'] }; }
+  // nearest building to a point, by wall distance
+  function building(n, e, far = 12) { let b = null, bd = far; for (const i of C.around(n, e)) { const d = Math.abs(C.distTo(C.BUILDINGS[i].ring, n, e)); if (d < bd) { bd = d; b = C.BUILDINGS[i]; } } return b && { b, d: bd }; }
+  const at = (name, kind, n, e, about) => ({ name, kind, n, e, about }), bld = (re, i = 0) => C.BUILDINGS.filter(b => re.test(b.name))[i], sc = C.sceeSpot('south').b;
+  const PLACES = [
+    at('Village Square', 'Meeting place', 48, 46.5, 'The round lawn in the middle of the North Campus.'), at('Auditorium', 'Hall', 35.5, -7, 'The big oval hall beside the flag.'), at('C. V. Raman Guest House', 'Guest house', 90, 48, 'The curved block above the square.'), at('Health Centre', 'Services', -12, 42, 'On the south side of the square.'), at('Sports hall', 'Sports', -8, 86, 'Indoor courts.'),
+    at('A9 Innovation Hub', 'Academic', -76, 94, 'The tall cone on the bend.'), at('A10', 'Academic', -33, 148), at('A11', 'Academic', -61, 158), at('A12', 'Academic', -12, 259, 'Round block.'), at('A13', 'Academic', -31, 206), at('A14', 'Academic', -58, 253), at('Pine Mess', 'Food', 28, 240, 'Dining hall.'), at('Oak Mess', 'Food', 138, 460, 'Round dining hall by the hostels.'),
+    at('A17, SCEE', 'Academic', sc.n, sc.e, 'School of Computing and Electrical Engineering. No open map marks which block A17 is, so this is the most likely one.'), at('A18', 'Academic', 81, 470), at('Football ground', 'Sports', 178, 288), at('North bridge', 'Bridge', 292, 381, 'Over the Uttarsal Khad.'),
+    at('A1', 'Academic', -589.5, -815), at('A2 (AMRC)', 'Academic', -610.5, -783, 'Advanced Materials Research Centre.'), at('A3', 'Academic', -616.5, -838.6), at('Mechanical Workshop', 'Workshop', -618.8, -899.5), at('Director’s Office', 'Office', -569.7, -742.3), at('South Campus ground', 'Sports', -705, -862, 'The large field, with the drone landing pad.'), at('Cedar Mess', 'Food', -815.2, -852.5, 'Round dining hall.'), at('D1 Mess', 'Food', -946.6, -990.8, 'Round dining hall.'), at('B1 Hostel', 'Hostel', -891, -945), at('B4 Hostel', 'Hostel', -924, -914), at('B6 Prashar Hostel', 'Hostel', -983, -1020), at('Medical Unit', 'Services', -822, -792), at('Uhl River bridge', 'Bridge', -548, -1073, 'The main road bridge.'), at('Kamand village', 'Village', -445, -560)
+  ];
+  // is there room to set the drone down here: no wall, branch or water within R metres, and fairly level
+  function room(n, e, R = 1.8) { for (const i of C.around(n, e)) if (C.distTo(C.BUILDINGS[i].ring, n, e) < R + 0.8) return false; const h = C.ground(n, e); for (const r of [1.5, Math.min(4, R)]) for (let k = 0; k < 8; k++) if (Math.abs(C.ground(n + r * Math.cos(k * 0.7854), e + r * Math.sin(k * 0.7854)) - h) > 0.05 + 0.14 * r) return false; /* a steeper slope tips it over */ if (water(n, e, h)) return false; for (const t of C.TREES) { const x = t.x + C.N0 - n, y = C.E0 - t.y - e; if (Math.abs(x) < 9 && Math.abs(y) < 9 && Math.hypot(x, y) < t.r + R) return false; } return true; }
+  return { gps, fromGps, amsl, stand, water, room, facts, building, PLACES, clamp, LAT0, LON0, MLAT, MLON };
+});

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IIT Kamand drone simulator</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Click anywhere on the IIT Mandi campus at Kamand and the drone flies there. Results show inputs, outputs, states, forces and rotor thrusts in MATLAB style.">
+<meta name="claude:search" content="A quadcopter flight simulator in JavaScript on the real IIT Mandi North and South Campus at Kamand. Click anywhere and the 1.5 kg F450 drone flies there. Tabs: Map, Drone, World, Results. Six flight controllers: PID, LQR, geometric, sliding mode, neural net and one that learns in flight. Weather, wind, propeller damage, parachute, GPS and sensor errors. Results in MATLAB style: state-space matrices A, B, C, D, step responses of roll, pitch, yaw and height, rise time and overshoot tables, path tracking, all twelve states, inputs, outputs, forces, rotation rates and the thrust of each rotor, with a MATLAB script and CSV download. Also: drone simulator, control systems, LQR, state-space model.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M8 8l16 16M24 8L8 24%27 stroke=%27%230072BD%27 stroke-width=%273%27/%3E%3Cg fill=%27none%27 stroke=%27%23D95319%27 stroke-width=%272.4%27%3E%3Ccircle cx=%277%27 cy=%277%27 r=%275%27/%3E%3Ccircle cx=%2725%27 cy=%277%27 r=%275%27/%3E%3Ccircle cx=%277%27 cy=%2725%27 r=%275%27/%3E%3Ccircle cx=%2725%27 cy=%2725%27 r=%275%27/%3E%3C/g%3E%3C/svg%3E">
+</head>
+<body data-tab="drone">
+<main id="app">
+  <section id="view" aria-label="3D view of the campus">
+    <canvas id="gl"></canvas>
+    <div id="top">
+      <div id="head"><h1>IIT Kamand drone simulator</h1>
+        <div id="go" class="glass" role="status"><b id="gon">Ready to fly</b><p id="gow">Click anywhere and the drone flies there</p><div class="bar" hidden><i id="gob"></i></div><div class="acts" id="gor" hidden><button id="gostop">Stop</button><button id="goland">Land</button><button id="gohome">Home</button><button id="goinfo" hidden>About it</button></div></div></div>
+      <div id="tools"><div id="cams" class="glass seg" role="group" aria-label="Camera"></div><button id="wide" class="glass">Hide panel</button></div>
+    </div>
+    <p id="toast" class="glass" role="log" hidden></p>
+    <div id="hud"><svg viewBox="-50 -50 100 100" aria-hidden="true"><defs><clipPath id="hc"><circle r="46"/></clipPath></defs><g clip-path="url(#hc)"><g id="hz"><rect x="-90" y="-160" width="180" height="160" fill="#4DBEEE"/><rect x="-90" width="180" height="160" fill="#7a6a55"/><path d="M-90 0H90M-14 -15H14M-14 15H14" stroke="#fff" stroke-width="1.6"/></g></g><path d="M-30 0H-10L0 8L10 0H30" fill="none" stroke="#D95319" stroke-width="5"/><circle r="46" fill="none" stroke="#fff" stroke-width="3"/></svg><div id="nums"></div></div>
+    <div id="minibox" hidden><canvas id="mini" width="328" height="328" role="img" aria-label="Map around the drone, with its heading at the top"></canvas></div>
+    <div id="tip" class="glass" hidden></div>
+    <div id="stats" class="glass" hidden></div>
+    <div id="card" role="dialog" aria-labelledby="cardt" hidden><header><h3 id="cardt"></h3><button id="cardx">Close</button></header><div id="cardb"></div></div>
+    <div id="wait"><h2>Building the campus</h2><p id="waitp">Loading the pictures and the 3D engine.</p></div>
+  </section>
+
+  <aside id="panel" aria-label="Controls">
+    <div id="tabs" role="group" aria-label="Panel"></div>
+
+    <div class="page" data-page="map">
+      <section><div id="mapbox"><canvas id="map" role="img" aria-label="Map of the campus. Click a spot to fly there"></canvas><div id="mapz" class="seg" role="group" aria-label="Part of the map"></div></div><p class="note">Click a spot and the drone flies there. North is up.</p></section>
+      <section><h2>Go to a place</h2><div class="pair"><select id="where2" aria-label="Place"></select><button class="go" id="gway">Fly there</button></div></section>
+      <section id="trips"><h2>Trips</h2><div class="two"><button id="mcross">North to South</button><button id="mback">South to North</button><button id="mscee">Fly to SCEE</button><button id="mtour">Campus tour</button></div></section>
+    </div>
+
+    <div class="page" data-page="drone">
+      <section><h2>Fly</h2><div class="two"><button id="btake" class="go">Take off</button><button id="bland">Land</button><button id="brtl">Return home</button><button id="breset">Reset to pad</button></div>
+        <label for="agl">Height above the ground and roofs <output id="aglo"></output></label><input type="range" id="agl" min="5" max="60" step="1">
+        <p class="lab">When it arrives</p><div id="arrive" class="seg" role="group" aria-label="When it arrives"></div>
+        <p class="lab">Speed of time</p><div class="pair"><div id="speed" class="seg" role="group" aria-label="Speed of time"></div><button id="bpause">Pause</button></div></section>
+      <section id="ctl"><h2>Flight controller</h2><div id="ctls" class="ctls" role="group" aria-label="Flight controller"></div><p class="note" id="ctlnote"></p></section>
+      <details><summary>Fly by hand</summary><div class="body"><div class="sticks"><div class="stick" id="sl"><i></i><span>Climb, turn</span></div><div class="stick" id="sr"><i></i><span>Move</span></div></div><p class="note">Drag a stick. Let go and it holds position. A USB transmitter works too.</p><ul id="keys2"><li><kbd>W A S D</kbd> move</li><li><kbd>Arrows</kbd> climb, turn</li><li><kbd>Space</kbd> stop</li><li><kbd>F</kbd> take off</li><li><kbd>L</kbd> land</li><li><kbd>H</kbd> home</li><li><kbd>C</kbd> camera</li><li><kbd>P</kbd> photo</li></ul></div></details>
+      <details><summary>Camera and photos</summary><div class="body"><div class="two"><button id="gphoto">Take a photo</button><button id="gautop" aria-pressed="false">Every 4 s</button></div><label for="tilt">Drone camera points <output id="tilto">12° down</output></label><input type="range" id="tilt" min="0" max="85" step="1" value="12"><p id="shotn" class="note"></p><div id="shots"></div></div></details>
+      <details><summary>Aircraft and load</summary><div class="body"><div id="crafts" class="seg" role="group" aria-label="Aircraft"></div><p class="note" id="cnote"></p><label for="pay">Extra load <output id="payo"></output></label><input type="range" id="pay" min="0" max="1500" step="50"><label class="chk"><input type="checkbox" id="sens" checked>Real sensor errors (GPS, compass, barometer)</label><label class="chk"><input type="checkbox" id="skip">Skip the safety checks before take-off</label></div></details>
+      <details><summary>Damage and failures</summary><div class="body"><div id="chip" class="seg" role="group" aria-label="How bad"></div><div class="four" id="hurt"><button data-n="1">1 prop</button><button data-n="2">2 props</button><button data-n="3">3 props</button><button data-n="0">Repair</button></div><div class="two" id="faults"></div></div></details>
+      <details id="live"><summary>Live readings</summary><div class="body"><dl id="telem"></dl></div></details>
+    </div>
+
+    <div class="page" data-page="world">
+      <section><h2>Weather</h2><div id="wx" class="three" role="group" aria-label="Weather"></div><p class="note" id="wxnote"></p>
+        <label for="wind">Wind at 10 m <output id="windo"></output></label><input type="range" id="wind" min="0" max="30" step="1">
+        <label for="wdir">Wind blows toward <output id="wdiro"></output></label><input type="range" id="wdir" min="0" max="345" step="15"></section>
+      <section><h2>Time</h2><label for="hour" style="margin-top:0">Local time <output id="houro"></output></label><input type="range" id="hour" min="0" max="23.5" step="0.5"><label class="chk"><input type="checkbox" id="clock">Let time pass, an hour a minute</label></section>
+      <section><h2>Graphics and sound</h2><div id="qual" class="seg" role="group" aria-label="Graphics"></div><p class="note">If the picture can’t keep up, the page lowers the resolution first, then this level.</p><label class="chk"><input type="checkbox" id="showfps">Show the frame rate</label><label class="chk"><input type="checkbox" id="bsnd">Rotor sound</label></section>
+      <section><h2>Campus</h2><label for="scee" style="margin-top:0">SCEE (A17) is in the</label><select id="scee"></select></section>
+      <details><summary>Sources and limits</summary><div class="body plain">
+        <p>Building outlines are traced from Esri World Imagery. Roads, rivers and village houses: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, Google Open Buildings and Microsoft footprints (ODbL). Heights: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>, about 30 m detail. Facades follow photos on <a href="https://commons.wikimedia.org/wiki/Category:IIT_Mandi_North">Wikimedia Commons</a>.</p>
+        <p>Building heights, windows and road slopes are estimates. No open map marks which block is A17, so the SCEE sign is on the most likely one. The sign and name boards are drawn for this page, not official ones. Ground and wall pictures were made with ChatGPT.</p>
+        <p>The aircraft follows the <a href="https://github.com/Abhishek1010006/Quadcopter-Build-Using-Pixhwak6C">Pixhawk 6C build guide</a>. Wind, rain and fog are typical values, not measurements. Don’t plan a real flight from this page.</p></div></details>
+    </div>
+
+    <div class="page" data-page="results">
+      <div id="rbar"><div id="rtabs" class="seg" role="group" aria-label="Results"></div><button id="rfull">Hide 3D view</button></div>
+      <div id="rbody"></div>
+    </div>
+  </aside>
+</main>
+<script src="campus.js"></script>
+<script src="policy.js"></script>
+<script src="controllers.js"></script>
+<script src="sensors.js"></script>
+<script src="sim.js"></script>
+<script src="signs.js"></script>
+<script src="game/nav.js"></script>
+<script src="game/weather.js"></script>
+<script src="game/photos.js"></script>
+<script src="campus3d.js"></script>
+<script src="game/marks.js"></script>
+<script src="world.js"></script>
+<script src="lab.js"></script>
+<script src="plot.js"></script>
+<script src="app.js"></script>
+<script src="results-tab.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+<script type="module">
+const p = document.getElementById('waitp'), PHOTOS = { trees: 'webp', grass: 'jpg', forest: 'jpg', rock: 'jpg', sandstone: 'jpg', slate: 'jpg', plaster: 'jpg', roof: 'jpg', pavers: 'jpg', asphalt: 'jpg' }, MB = 1048576;
+let got = 0; const show = () => { p.textContent = `Loading the pictures: ${(got / MB).toFixed(1)} of 2.5 MB.`; };
+async function photo(THREE, name, ext) { // fetch + bitmap, so it also works inside a sandboxed frame
+  const r = await fetch(`img/${name}.${ext}`); if (!r.ok) throw new Error(r.status); const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; show(); }
+  const cut = ext === 'webp', b = await createImageBitmap(new Blob(parts, { type: 'image/' + (cut ? 'webp' : 'jpeg') }), { imageOrientation: 'flipY', premultiplyAlpha: 'none' }), t = new THREE.Texture(b); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (!cut) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; return t;
+}
+try {
+  const THREE = await import('three'), tx = {}, A = 'three/addons/postprocessing/';
+  const [fx] = await Promise.all([
+    Promise.all(['EffectComposer', 'RenderPass', 'ShaderPass', 'GTAOPass', 'UnrealBloomPass', 'OutputPass'].map(n => import(A + n + '.js').then(m => [n, m[n]]))).then(Object.fromEntries).catch(e => (console.warn('No post-processing', e), null)),
+    ...Object.entries(PHOTOS).map(([n, e]) => photo(THREE, n, e).then(t => { tx[n] = t; }).catch(e => console.warn('Photo missing', n, e)))]);
+  if (!(tx.trees && tx.grass && tx.forest && tx.rock)) for (const k in tx) delete tx[k];
+  p.textContent = 'Building the campus. This takes a few seconds.'; await new Promise(r => setTimeout(r, 30)); const t0 = performance.now(); startView(THREE, tx, fx); window.__build = Math.round(performance.now() - t0);
+} catch (e) { console.error(e); p.textContent = 'The 3D view could not start: ' + e.message + '. The Results tab still works.'; }
+</script>
+</body>
+</html>
